@@ -1,100 +1,127 @@
-//! Тексты Metamus на русском и английском.
+//! Тексты Metamus на разных языках.
 //!
-//! Ключ перевода — русская строка ровно в том виде, как она написана в коде:
-//! `t("Сохранить")`. Нет перевода — возвращается русский оригинал, поэтому
-//! непереведённая строка не ломает интерфейс, а просто остаётся русской.
-//! Язык глобальный и меняется из меню; переводы живут одной таблицей.
+//! Ключ перевода стабилен и не зависит от языка: \`t("ui.meta.save")\`.
+//! Сами тексты живут в \`table.rs\` по языкам. Нет текста для языка —
+//! показывается английский, нет ключа — сам ключ, поэтому интерфейс не
+//! ломается, а пропажа видна.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
 mod table;
 
-/// Язык интерфейса.
+/// Язык интерфейса. Английский — основной и запасной.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u8)]
 pub enum Lang {
     #[default]
-    Ru = 0,
-    En = 1,
+    En = 0,
+    Ru = 1,
 }
 
 impl Lang {
     /// Порядок в меню выбора языка.
-    pub const ALL: [Self; 2] = [Self::Ru, Self::En];
+    pub const ALL: [Self; 2] = [Self::En, Self::Ru];
 
-    /// Ключ в `settings.conf`.
+    /// Ключ в \`settings.conf\`.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Ru => "ru",
             Self::En => "en",
+            Self::Ru => "ru",
         }
     }
 
-    /// Неизвестное или пустое значение — русский, как было по умолчанию.
+    /// Неизвестное или пустое значение — английский, основной язык.
     pub fn from_key(value: &str) -> Self {
         match value.trim() {
-            "en" => Self::En,
-            _ => Self::Ru,
+            "ru" => Self::Ru,
+            _ => Self::En,
         }
     }
 
     /// Название языка на нём самом: в меню язык узнаётся без перевода.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Ru => "Русский",
             Self::En => "English",
+            Self::Ru => "Русский",
         }
     }
 }
 
-static LANG: AtomicU8 = AtomicU8::new(Lang::Ru as u8);
+static LANG: AtomicU8 = AtomicU8::new(Lang::En as u8);
 
 /// Текущий язык интерфейса.
 pub fn lang() -> Lang {
     match LANG.load(Ordering::Relaxed) {
-        1 => Lang::En,
-        _ => Lang::Ru,
+        1 => Lang::Ru,
+        _ => Lang::En,
     }
 }
 
 /// Сменить язык. Уже нарисованный интерфейс обновится при следующей
-/// перерисовке окна, поэтому меню вызывает это вместе с `refresh_windows`.
+/// перерисовке окна, поэтому меню вызывает это вместе с \`refresh_windows\`.
 pub fn set_lang(lang: Lang) {
     LANG.store(lang as u8, Ordering::Relaxed);
 }
 
-/// Перевод русской строки на текущий язык.
-pub fn t(ru: &'static str) -> &'static str {
-    text(lang(), ru)
+/// Перевод ключа на текущий язык.
+pub fn t(key: &'static str) -> &'static str {
+    text(lang(), key)
 }
 
 /// Перевод для явного языка: тесты не переключают глобальный язык,
 /// иначе параллельные тесты видят чужое состояние.
-pub fn text(lang: Lang, ru: &'static str) -> &'static str {
-    match lang {
-        Lang::Ru => ru,
-        _ => table::translate(lang, ru),
+pub fn text(lang: Lang, key: &'static str) -> &'static str {
+    table::translate(lang, key)
+}
+
+/// Разделитель дробной части для текущего языка.
+pub fn decimal_separator() -> &'static str {
+    match lang() {
+        Lang::En => ".",
+        Lang::Ru => ",",
     }
 }
 
-/// Разделитель дробной части для текущего языка: в русском запятая.
-pub fn decimal_separator() -> &'static str {
-    match lang() {
-        Lang::Ru => ",",
-        Lang::En => ".",
+/// Индекс формы множественного числа: 0 — единственное, 1 — «2–4»
+/// (только русский), 2 — много/прочее. Английский различает лишь 1 и
+/// остальное, поэтому для него 21 — это «many», а не русское «one».
+pub fn plural_index(count: usize) -> usize {
+    plural(lang(), count)
+}
+
+fn plural(lang: Lang, count: usize) -> usize {
+    match lang {
+        Lang::En => {
+            if count == 1 {
+                0
+            } else {
+                2
+            }
+        }
+        Lang::Ru => {
+            let tail = count % 100;
+            let last = count % 10;
+            if last == 1 && tail != 11 {
+                0
+            } else if (2..=4).contains(&last) && !(12..=14).contains(&tail) {
+                1
+            } else {
+                2
+            }
+        }
     }
 }
 
 /// Подставить именованные аргументы в переведённый шаблон.
 ///
-/// `format!` требует строковый литерал, а перевод приходит во время работы,
-/// поэтому шаблон подставляется вручную: `{name}` заменяется значением,
-/// `{{name}}` остаётся литералом `{name}`, как в `format!`. Порядок слов
-/// в английском может отличаться от русского — имена и решают это.
+/// \`format!\` требует строковый литерал, а перевод приходит во время работы,
+/// поэтому шаблон подставляется вручную: \`{name}\` заменяется значением,
+/// \`{{name}}\` остаётся литералом \`{name}\`, как в \`format!\`. Порядок слов
+/// в языках может отличаться — имена и решают это.
 pub fn fill(template: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
-    // Позиционные `{}` подставляются по порядку из аргументов «0», «1», …
+    // Позиционные \`{}\` подставляются по порядку из аргументов «0», «1», …
     let mut positional = 0usize;
     while !rest.is_empty() {
         let Some(open) = rest.find('{') else {
@@ -143,7 +170,7 @@ pub fn fill(template: &str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
     out
 }
 
-/// Литеральные `}}` вне подстановки: как `format!` печатает одну скобку.
+/// Литеральные \`}}\` вне подстановки: как \`format!\` печатает одну скобку.
 fn unescape_closing(text: &str) -> String {
     text.replace("}}", "}")
 }
@@ -153,34 +180,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plural_index_follows_the_language() {
+        // Английский: только 1 отличается, 21 — множественное.
+        assert_eq!(plural(Lang::En, 1), 0);
+        assert_eq!(plural(Lang::En, 21), 2);
+        // Русский: 1, 2–4, 5+, 11–14.
+        assert_eq!(plural(Lang::Ru, 1), 0);
+        assert_eq!(plural(Lang::Ru, 2), 1);
+        assert_eq!(plural(Lang::Ru, 11), 2);
+        assert_eq!(plural(Lang::Ru, 21), 0);
+    }
+
+    #[test]
     fn fill_handles_named_positional_and_escaped_braces() {
-        assert_eq!(fill("{} из {}", &[("0", &3), ("1", &12)]), "3 из 12");
+        assert_eq!(fill("{} of {}", &[("0", &3), ("1", &12)]), "3 of 12");
         assert_eq!(fill("{0} of {1}", &[("0", &3), ("1", &12)]), "3 of 12");
-        assert_eq!(fill("код {{{code}}}", &[("code", &404)]), "код {404}");
-        assert_eq!(fill("{error}", &[("error", &"нет")]), "нет");
+        assert_eq!(fill("code {{{code}}}", &[("code", &404)]), "code {404}");
+        assert_eq!(fill("{error}", &[("error", &"none")]), "none");
         assert_eq!(fill("{missing}", &[]), "{missing}");
     }
 
-    /// Пары из таблицы: читаем исходник, чтобы не дублировать список ради
-    /// тестов. После `match ru {` каждый литерал идёт парой «ключ, перевод».
-    fn table_entries() -> Vec<(String, String)> {
+    /// Строки таблицы: ключ и тексты по языкам (английский первым).
+    fn table_entries() -> Vec<(String, Vec<String>)> {
         let source = include_str!("table.rs");
-        let code = &source[source.find("match ru {").expect("match in table")..];
-        let mut literals = Vec::new();
-        let mut rest = code;
-        while let Some(quote) = rest.find('"') {
-            let after = &rest[quote + 1..];
-            let Some((literal, used)) = literal_body(after) else {
-                break;
-            };
-            literals.push(literal);
-            rest = &after[used..];
+        let code = &source[source.find("match key {").expect("match in table")..];
+        let mut entries = Vec::new();
+        for line in code.lines() {
+            let line = line.trim_start();
+            if !line.starts_with('"') {
+                continue;
+            }
+            let mut literals = Vec::new();
+            let mut rest = line;
+            while let Some(quote) = rest.find('"') {
+                let after = &rest[quote + 1..];
+                let Some((literal, used)) = literal_body(after) else {
+                    break;
+                };
+                literals.push(literal);
+                rest = &after[used..];
+            }
+            if literals.len() >= 2 {
+                entries.push((literals[0].clone(), literals[1..].to_vec()));
+            }
         }
-        literals
-            .chunks(2)
-            .filter(|pair| pair.len() == 2)
-            .map(|pair| (pair[0].clone(), pair[1].clone()))
-            .collect()
+        entries
     }
 
     /// Содержимое строкового литерала после открывающей кавычки: текст как он
@@ -204,7 +248,7 @@ mod tests {
         None
     }
 
-    /// Имена мест подстановки; `{{}}` — литеральные скобки, не место.
+    /// Имена мест подстановки; \`{{}}\` — литеральные скобки, не место.
     fn placeholders(text: &str) -> Vec<String> {
         let mut result = Vec::new();
         let mut rest = text;
@@ -225,13 +269,16 @@ mod tests {
 
     #[test]
     fn translations_keep_every_placeholder() {
-        for (ru, en) in table_entries() {
-            assert_eq!(
-                placeholders(&ru).len(),
-                placeholders(&en).len(),
-                "placeholder count differs: {ru:?} -> {en:?}"
-            );
-            assert!(!en.is_empty(), "empty translation for {ru:?}");
+        for (key, texts) in table_entries() {
+            let english = &texts[0];
+            assert!(!english.is_empty(), "empty English text for {key}");
+            for translated in &texts[1..] {
+                assert_eq!(
+                    placeholders(english).len(),
+                    placeholders(translated).len(),
+                    "placeholder count differs for {key}: {english:?} -> {translated:?}"
+                );
+            }
         }
     }
 
@@ -240,7 +287,7 @@ mod tests {
         use std::path::Path;
 
         let known: std::collections::HashSet<String> =
-            table_entries().into_iter().map(|(ru, _)| ru).collect();
+            table_entries().into_iter().map(|(key, _)| key).collect();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates");
         let mut missing = Vec::new();
         for crate_dir in ["app/src", "core/src"] {
@@ -272,7 +319,7 @@ mod tests {
         );
     }
 
-    /// Ключи из `t("…")` в исходнике; литерал читается с сохранением escaping.
+    /// Ключи из \`t("…")\` в исходнике; литерал читается с сохранением escaping.
     fn call_site_keys(source: &str) -> Vec<String> {
         let mut keys = Vec::new();
         let mut rest = source;
@@ -300,18 +347,16 @@ mod tests {
         for lang in Lang::ALL {
             assert_eq!(Lang::from_key(lang.key()), lang);
         }
-        assert_eq!(Lang::from_key(""), Lang::Ru);
-        assert_eq!(Lang::from_key("de"), Lang::Ru);
+        assert_eq!(Lang::from_key(""), Lang::En);
+        assert_eq!(Lang::from_key("de"), Lang::En);
     }
 
     #[test]
-    fn russian_keeps_the_original_and_english_translates() {
-        assert_eq!(text(Lang::Ru, "Сохранить"), "Сохранить");
-        assert_eq!(text(Lang::En, "Сохранить"), "Save");
-        // Неизвестная строка остаётся русской, а не превращается в пустую.
-        assert_eq!(
-            text(Lang::En, "Такого текста нет в таблице"),
-            "Такого текста нет в таблице"
-        );
+    fn english_is_the_default_and_russian_is_a_variant() {
+        assert_eq!(Lang::default(), Lang::En);
+        assert_eq!(text(Lang::En, "ui.menus.settings"), "Settings…");
+        assert_eq!(text(Lang::Ru, "ui.menus.settings"), "Настройки…");
+        // Нет ключа — возвращается ключ, а не пустая строка.
+        assert_eq!(text(Lang::En, "no.such.key"), "no.such.key");
     }
 }

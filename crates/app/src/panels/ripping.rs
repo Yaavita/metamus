@@ -147,9 +147,9 @@ impl Destination {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Source => t("Рядом с исходником"),
-            Self::Converted => t("Конвертировано"),
-            Self::Custom => t("Выбранная папка"),
+            Self::Source => t("ui.ripping.next-to-source"),
+            Self::Converted => t("ui.ripping.converted"),
+            Self::Custom => t("ui.ripping.chosen-folder"),
         }
     }
 
@@ -199,9 +199,9 @@ impl SampleRate {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Source => t("Как в источнике"),
-            Self::Hz44100 => t("44,1 кГц"),
-            Self::Hz48000 => t("48 кГц"),
+            Self::Source => t("ui.ripping.same-as-source"),
+            Self::Hz44100 => t("ui.ripping.44-1-khz"),
+            Self::Hz48000 => t("ui.ripping.48-khz"),
         }
     }
 
@@ -250,10 +250,10 @@ enum PanelSection {
 impl PanelSection {
     fn title(self) -> &'static str {
         match self {
-            Self::Format => t("Формат"),
-            Self::Destination => t("Куда сохранять"),
-            Self::Quality => t("Качество"),
-            Self::Metadata => t("Теги и обложка"),
+            Self::Format => t("common.format"),
+            Self::Destination => t("ui.ripping.save-to"),
+            Self::Quality => t("ui.ripping.quality"),
+            Self::Metadata => t("ui.ripping.tags-and-cover"),
             Self::Music => "Apple Music",
         }
     }
@@ -288,7 +288,7 @@ const DEFAULT_FLAC_COMPRESSION: u8 = 5;
 /// Имя подпапки для режима «в Конвертировано»; переводится вместе с UI,
 /// чтобы предпросмотр пути совпадал с реальной папкой.
 fn converted_dir() -> &'static str {
-    t("Конвертировано")
+    t("ui.ripping.converted")
 }
 
 /// Простой конфиг панели; ключи пишутся как `key=value`.
@@ -419,13 +419,13 @@ fn run_summary(
     verify: bool,
 ) -> String {
     let verified = if verify && converted > 0 {
-        t(" (проверено)")
+        t("ui.ripping.verified")
     } else {
         ""
     };
     if stopped {
         metamus_i18n::fill(
-            t("остановлено: готово {converted}{verified}, пропущено {skipped}, ошибок {failed}"),
+            t("ui.ripping.stopped-done-converted-verified-skipped-skipped"),
             &[
                 ("converted", &(converted)),
                 ("verified", &(verified)),
@@ -435,7 +435,7 @@ fn run_summary(
         )
     } else {
         metamus_i18n::fill(
-            t("готово: {converted}{verified}, пропущено: {skipped}, ошибок: {failed}"),
+            t("ui.ripping.done-converted-verified-skipped-skipped-errors"),
             &[
                 ("converted", &(converted)),
                 ("verified", &(verified)),
@@ -531,7 +531,7 @@ impl RippingPanel {
             verify: settings::verify_after_conversion(),
         };
         let custom_folder = self.custom_folder.clone();
-        let stop = self.begin_run(t("конвертирую"), total, cx);
+        let stop = self.begin_run(t("ui.ripping.converting"), total, cx);
 
         cx.spawn_in(window, async move |this, cx| {
             let stats = Arc::new(Mutex::new(RunStats::default()));
@@ -623,7 +623,7 @@ impl RippingPanel {
             sample_rate: SampleRate::Source,
             verify: settings::verify_after_conversion(),
         };
-        let stop = self.begin_run(t("готовлю для Music"), total, cx);
+        let stop = self.begin_run(t("ui.ripping.preparing-for-music"), total, cx);
 
         cx.spawn_in(window, async move |this, cx| {
             if let Err(error) = cx
@@ -632,7 +632,12 @@ impl RippingPanel {
                 .await
             {
                 this.update_in(cx, |this, window, cx| {
-                    this.finish_run(t("Music недоступен").to_string(), Some(error), window, cx);
+                    this.finish_run(
+                        t("ui.ripping.music-is-unavailable").to_string(),
+                        Some(error),
+                        window,
+                        cx,
+                    );
                 })
                 .ok();
                 return;
@@ -640,9 +645,17 @@ impl RippingPanel {
 
             let temp = music_temp_dir();
             if let Err(error) = fs::create_dir_all(&temp) {
-                let message = metamus_i18n::fill(t("не удалось создать временную папку {}: {error}"), &[("0", &(temp.display())), ("error", &(error))]);
+                let message = metamus_i18n::fill(
+                    t("ui.ripping.could-not-create-the-temporary-folder"),
+                    &[("0", &(temp.display())), ("error", &(error))],
+                );
                 this.update_in(cx, |this, window, cx| {
-                    this.finish_run(t("не удалось подготовить Music").to_string(), Some(message), window, cx);
+                    this.finish_run(
+                        t("ui.ripping.could-not-prepare-music").to_string(),
+                        Some(message),
+                        window,
+                        cx,
+                    );
                 })
                 .ok();
                 return;
@@ -663,7 +676,10 @@ impl RippingPanel {
                     this.progress = Some((index + 1, total));
                     this.model.update(cx, |model, cx| {
                         model.set_process(Some(crate::model::ProcessStatus {
-                            label: this.run_note.unwrap_or(t("конвертирую")).to_string(),
+                            label: this
+                                .run_note
+                                .unwrap_or(t("ui.ripping.converting"))
+                                .to_string(),
                             current: index + 1,
                             total,
                         }));
@@ -674,14 +690,12 @@ impl RippingPanel {
                 .ok();
 
                 let file_dir = temp.join(format!("{:03}", index + 1));
-                let target = Destination::Custom
-                    .target_path(&source, TargetFormat::Aac, Some(&file_dir));
+                let target =
+                    Destination::Custom.target_path(&source, TargetFormat::Aac, Some(&file_dir));
                 let ffmpeg = ffmpeg.clone();
                 let outcome = cx
                     .background_executor()
-                    .spawn(async move {
-                        convert_one(&ffmpeg, &source, options, Some(&file_dir))
-                    })
+                    .spawn(async move { convert_one(&ffmpeg, &source, options, Some(&file_dir)) })
                     .await;
 
                 match outcome {
@@ -703,9 +717,12 @@ impl RippingPanel {
             if stopped {
                 let summary = if converted_paths.is_empty() {
                     let _ = fs::remove_dir_all(&temp);
-                    t("остановлено: в Music ничего не отправлено").to_string()
+                    t("ui.ripping.stopped-nothing-was-sent-to-music").to_string()
                 } else {
-                    metamus_i18n::fill(t("остановлено: в Music ничего не отправлено, временные файлы: {}"), &[("0", &(temp.display()))])
+                    metamus_i18n::fill(
+                        t("ui.ripping.stopped-nothing-was-sent-to-music-2"),
+                        &[("0", &(temp.display()))],
+                    )
                 };
                 let error = converted_paths
                     .is_empty()
@@ -713,7 +730,10 @@ impl RippingPanel {
                     .flatten()
                     .or_else(|| {
                         (!converted_paths.is_empty()).then(|| {
-                            metamus_i18n::fill(t("временные файлы сохранены: {}"), &[("0", &(temp.display()))])
+                            metamus_i18n::fill(
+                                t("ui.ripping.temporary-files-kept"),
+                                &[("0", &(temp.display()))],
+                            )
                         })
                     });
                 this.update_in(cx, |this, window, cx| {
@@ -725,12 +745,12 @@ impl RippingPanel {
 
             if converted_paths.is_empty() {
                 let _ = fs::remove_dir_all(&temp);
-                let summary = t("нечего отправлять в Music").to_string();
+                let summary = t("ui.ripping.nothing-to-send-to-music").to_string();
                 let error = first_error.or_else(|| {
                     Some(if failed > 0 {
-                        t("не удалось сконвертировать файлы").to_string()
+                        t("ui.ripping.could-not-convert-the-files").to_string()
                     } else {
-                        t("файлы не найдены").to_string()
+                        t("ui.ripping.files-not-found").to_string()
                     })
                 });
                 this.update_in(cx, |this, window, cx| {
@@ -742,7 +762,7 @@ impl RippingPanel {
 
             let import_total = converted_paths.len();
             this.update_in(cx, |this, _, cx| {
-                this.run_note = Some(t("импортирую в Music"));
+                this.run_note = Some(t("ui.ripping.importing-into-music"));
                 this.progress = Some((1, import_total));
                 cx.notify();
             })
@@ -784,24 +804,58 @@ impl RippingPanel {
 
             if complete {
                 let remove_error = fs::remove_dir_all(&temp).err().map(|error| {
-                    metamus_i18n::fill(t("не удалось удалить временную папку {}: {error}"), &[("0", &(temp.display())), ("error", &(error))])
+                    metamus_i18n::fill(
+                        t("ui.ripping.could-not-remove-the-temporary-folder"),
+                        &[("0", &(temp.display())), ("error", &(error))],
+                    )
                 });
                 this.update_in(cx, |this, window, cx| {
-                    this.finish_run(metamus_i18n::fill(t("в Music: {imported}"), &[("imported", &(imported))]), remove_error, window, cx);
+                    this.finish_run(
+                        metamus_i18n::fill(
+                            t("ui.ripping.in-music-imported"),
+                            &[("imported", &(imported))],
+                        ),
+                        remove_error,
+                        window,
+                        cx,
+                    );
                 })
                 .ok();
             } else {
                 let summary = if import_stopped {
-                    metamus_i18n::fill(t("остановлено: в Music {imported}, временные файлы: {}"), &[("imported", &(imported)), ("1", &(temp.display()))])
+                    metamus_i18n::fill(
+                        t("ui.ripping.stopped-in-music-imported-temporary-files"),
+                        &[("imported", &(imported)), ("1", &(temp.display()))],
+                    )
                 } else if import_error.is_some() {
-                    metamus_i18n::fill(t("в Music: импортировано {imported}, временные файлы: {}"), &[("imported", &(imported)), ("1", &(temp.display()))])
+                    metamus_i18n::fill(
+                        t("ui.ripping.in-music-imported-imported-temporary-files"),
+                        &[("imported", &(imported)), ("1", &(temp.display()))],
+                    )
                 } else {
-                    metamus_i18n::fill(t("в Music: импортировано {imported}, ошибок конвертации: {failed}, временные файлы: {}"), &[("imported", &(imported)), ("failed", &(failed)), ("2", &(temp.display()))])
+                    metamus_i18n::fill(
+                        t("ui.ripping.in-music-imported-imported-conversion-errors"),
+                        &[
+                            ("imported", &(imported)),
+                            ("failed", &(failed)),
+                            ("2", &(temp.display())),
+                        ],
+                    )
                 };
                 let error = import_error
-                    .map(|error| metamus_i18n::fill(t("{error}; файлы сохранены: {}"), &[("error", &(error)), ("1", &(temp.display()))]))
+                    .map(|error| {
+                        metamus_i18n::fill(
+                            t("ui.ripping.error-files-kept"),
+                            &[("error", &(error)), ("1", &(temp.display()))],
+                        )
+                    })
                     .or(first_error)
-                    .or_else(|| Some(metamus_i18n::fill(t("временные файлы сохранены: {}"), &[("0", &(temp.display()))])));
+                    .or_else(|| {
+                        Some(metamus_i18n::fill(
+                            t("ui.ripping.temporary-files-kept"),
+                            &[("0", &(temp.display()))],
+                        ))
+                    });
                 this.update_in(cx, |this, window, cx| {
                     this.finish_run(summary, error, window, cx);
                 })
@@ -836,7 +890,7 @@ impl RippingPanel {
                             save_config(this.destination, this.custom_folder.as_deref())
                         {
                             this.last_error = Some(metamus_i18n::fill(
-                                t("не удалось сохранить настройки: {error}"),
+                                t("ui.ripping.could-not-save-settings-error"),
                                 &[("error", &(error))],
                             ));
                         }
@@ -892,7 +946,10 @@ impl RippingPanel {
     /// панель, и в строку состояния.
     fn set_progress(&mut self, current: usize, total: usize, cx: &mut Context<Self>) {
         self.progress = Some((current, total));
-        let label = self.run_note.unwrap_or(t("конвертирую")).to_string();
+        let label = self
+            .run_note
+            .unwrap_or(t("ui.ripping.converting"))
+            .to_string();
         self.model.update(cx, |model, cx| {
             model.set_process(Some(crate::model::ProcessStatus {
                 label,
@@ -944,12 +1001,10 @@ impl Render for RippingPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let selected = self.model.read(cx).selected_tracks().count();
-        let files_word = if selected % 10 == 1 && selected % 100 != 11 {
-            t("файл")
-        } else if (2..=4).contains(&(selected % 10)) && !(12..=14).contains(&(selected % 100)) {
-            t("файла")
-        } else {
-            t("файлов")
+        let files_word = match metamus_i18n::plural_index(selected) {
+            0 => t("common.file-2"),
+            1 => t("common.files-2"),
+            _ => t("common.files"),
         };
         let selected_paths: Vec<PathBuf> = self
             .model
@@ -996,7 +1051,7 @@ impl Render for RippingPanel {
         let flac_compression = self.flac_compression;
         let sample_rate = self.sample_rate;
         let keep_metadata = self.keep_metadata;
-        let run_note = self.run_note.unwrap_or(t("конвертирую"));
+        let run_note = self.run_note.unwrap_or(t("ui.ripping.converting"));
         let verify = settings::verify_after_conversion();
         let last_status = self.last_status.clone();
         let last_error = self.last_error.clone();
@@ -1030,7 +1085,7 @@ impl Render for RippingPanel {
                     if let Err(error) = save_config(this.destination, this.custom_folder.as_deref())
                     {
                         this.last_error = Some(metamus_i18n::fill(
-                            t("не удалось сохранить настройки: {error}"),
+                            t("ui.ripping.could-not-save-settings-error"),
                             &[("error", &(error))],
                         ));
                     }
@@ -1054,7 +1109,11 @@ impl Render for RippingPanel {
                 for level in FLAC_COMPRESSION_LEVELS {
                     row = row.child(flac_segment(level, flac_compression == level, running, cx));
                 }
-                quality_section = quality_section.child(option_row(t("Сжатие FLAC"), row, &theme));
+                quality_section = quality_section.child(option_row(
+                    t("ui.ripping.flac-compression"),
+                    row,
+                    &theme,
+                ));
             }
             TargetFormat::Aac => {
                 let mut row = h_flex().w_full().gap_1().flex_wrap();
@@ -1067,7 +1126,7 @@ impl Render for RippingPanel {
                     ));
                 }
                 quality_section = quality_section
-                    .child(option_row(t("Качество"), row, &theme))
+                    .child(option_row(t("ui.ripping.quality"), row, &theme))
                     .child(
                         div()
                             .w_full()
@@ -1091,16 +1150,17 @@ impl Render for RippingPanel {
                     ));
                 }
                 quality_section =
-                    quality_section.child(option_row(t("Битрейт, кбит/с"), row, &theme));
+                    quality_section.child(option_row(t("ui.ripping.bitrate-kbps"), row, &theme));
             }
             TargetFormat::Alac => {
                 let note = h_flex().h(px(28.)).items_center().child(
                     div()
                         .text_size(px(10.5))
                         .text_color(theme.muted_foreground)
-                        .child(t("Без потерь — не настраивается")),
+                        .child(t("ui.ripping.lossless-not-configurable")),
                 );
-                quality_section = quality_section.child(option_row(t("Сжатие"), note, &theme));
+                quality_section =
+                    quality_section.child(option_row(t("ui.ripping.compression"), note, &theme));
             }
         }
 
@@ -1116,7 +1176,8 @@ impl Render for RippingPanel {
                 move |this| this.sample_rate = choice,
             ));
         }
-        quality_section = quality_section.child(option_row(t("Частота"), sample_row, &theme));
+        quality_section =
+            quality_section.child(option_row(t("common.sample-rate"), sample_row, &theme));
 
         let metadata_switch = Switch::new("rip-keep-metadata")
             .checked(keep_metadata)
@@ -1141,16 +1202,13 @@ impl Render for RippingPanel {
                             div()
                                 .text_size(px(12.))
                                 .text_color(theme.foreground)
-                                .child(t("Перенести теги и обложку")),
+                                .child(t("ui.ripping.copy-tags-and-cover")),
                         )
                         .child(
                             div()
                                 .text_size(px(10.5))
                                 .text_color(theme.muted_foreground)
-                                .child(t(
-                                    "Метаданные и встроенная обложка из исходника. Если контейнер \
-                                     не примет обложку, файл сохранится без неё.",
-                                )),
+                                .child(t("ui.ripping.metadata-and-embedded-cover-from-the")),
                         ),
                 )
                 .child(metadata_switch),
@@ -1168,9 +1226,9 @@ impl Render for RippingPanel {
             );
         if destination == Destination::Custom {
             let choose_label = if choosing_folder {
-                t("Выбираю папку…")
+                t("common.choosing-a-folder")
             } else {
-                t("Выбрать папку…")
+                t("ui.ripping.choose-folder")
             };
             let choose = secondary_button(
                 "rip-choose-folder",
@@ -1197,7 +1255,7 @@ impl Render for RippingPanel {
             .child(
                 secondary_button(
                     "rip-music",
-                    t("Отправить в Apple Music"),
+                    t("ui.ripping.send-to-apple-music"),
                     can_music,
                     cx.listener(move |this, _, window, cx| {
                         this.start_music(window, cx);
@@ -1229,7 +1287,7 @@ impl Render for RippingPanel {
             let progress_label = progress
                 .map(|(current, total)| {
                     metamus_i18n::fill(
-                        t("{run_note} {current} из {total}…"),
+                        t("ui.ripping.run-note-current-of-total"),
                         &[
                             ("run_note", &(run_note)),
                             ("current", &(current)),
@@ -1273,7 +1331,7 @@ impl Render for RippingPanel {
         let action = if running {
             ghost_button(
                 "rip-stop",
-                t("Остановить"),
+                t("ui.ripping.stop"),
                 true,
                 cx.listener(|this, _, _, cx| {
                     this.stop_conversion(cx);
@@ -1284,7 +1342,7 @@ impl Render for RippingPanel {
         } else {
             primary_button(
                 "rip-convert",
-                t("Конвертировать"),
+                t("ui.ripping.convert"),
                 can_convert,
                 cx.listener(move |this, _, window, cx| {
                     this.start_conversion(window, cx);
@@ -1356,15 +1414,15 @@ fn footer_hint(
     selected: usize,
 ) -> Option<&'static str> {
     if choosing_folder {
-        Some(t("выбираю папку…"))
+        Some(t("ui.ripping.choosing-a-folder"))
     } else if ffmpeg_missing {
-        Some(t("нужен ffmpeg"))
+        Some(t("ui.ripping.ffmpeg-is-required"))
     } else if ffmpeg_checking {
-        Some(t("проверяю ffmpeg…"))
+        Some(t("ui.ripping.checking-ffmpeg"))
     } else if needs_folder {
-        Some(t("выберите папку"))
+        Some(t("ui.ripping.choose-a-folder"))
     } else if selected == 0 {
-        Some(t("Выберите треки"))
+        Some(t("ui.ripping.select-tracks"))
     } else {
         None
     }
@@ -1506,19 +1564,19 @@ fn aac_quality_button_id(quality: u8) -> &'static str {
 
 fn aac_quality_label(quality: u8) -> &'static str {
     match quality {
-        127 => t("Максимум"),
-        109 => t("Высокое"),
-        91 => t("Среднее"),
-        _ => t("качество"),
+        127 => t("ui.ripping.maximum"),
+        109 => t("ui.ripping.high"),
+        91 => t("ui.ripping.medium"),
+        _ => t("ui.ripping.quality-2"),
     }
 }
 
 fn aac_quality_tooltip(quality: u8) -> &'static str {
     match quality {
-        127 => t("True VBR 127 — лучшее качество, файл больше"),
-        109 => t("True VBR 109 — файл меньше"),
-        91 => t("True VBR 91 — заметно меньше"),
-        _ => t("Качество Apple True VBR"),
+        127 => t("ui.ripping.true-vbr-127-best-quality-larger"),
+        109 => t("ui.ripping.true-vbr-109-smaller-file"),
+        91 => t("ui.ripping.true-vbr-91-much-smaller"),
+        _ => t("ui.ripping.apple-true-vbr-quality"),
     }
 }
 
@@ -1533,39 +1591,42 @@ fn flac_button_id(level: u8) -> &'static str {
 
 fn flac_level_label(level: u8) -> &'static str {
     match level {
-        0 => t("Быстро"),
-        5 => t("Баланс"),
-        8 => t("Максимум"),
-        _ => t("уровень"),
+        0 => t("ui.ripping.fast"),
+        5 => t("ui.ripping.balanced"),
+        8 => t("ui.ripping.maximum"),
+        _ => t("ui.ripping.level"),
     }
 }
 
 fn flac_level_tooltip(level: u8) -> &'static str {
     match level {
-        0 => t("0 — быстрее и больше"),
-        5 => t("5 — баланс скорости и размера"),
-        8 => t("8 — медленнее и меньше"),
-        _ => t("Уровень сжатия FLAC"),
+        0 => t("ui.ripping.0-faster-and-larger"),
+        5 => t("ui.ripping.5-balanced-speed-and-size"),
+        8 => t("ui.ripping.8-slower-and-smaller"),
+        _ => t("ui.ripping.flac-compression-level"),
     }
 }
 
 /// Описание Apple Music: качество берётся из выбранного AAC, не хардкодится.
 fn music_description(aac_quality: u8) -> String {
-    metamus_i18n::fill(t("Сконвертировать в AAC Apple True VBR {aac_quality} во временную папку и добавить в Music. \
-         После импорта временные файлы удаляются; при ошибке остаются. \
-         В Music включите «Настройки → Файлы → Копировать в медиатеку»."), &[("aac_quality", &(aac_quality))])
+    metamus_i18n::fill(
+        t("ui.ripping.convert-to-aac-apple-true-vbr"),
+        &[("aac_quality", &(aac_quality))],
+    )
 }
 
 /// Пояснение под выбором качества: тот же кодек, что у Apple Music, и честно
 /// про проверку — включена она сейчас в настройках или нет.
 fn aac_quality_note(aac_quality: u8, verify: bool) -> String {
     let check = if verify {
-        t("Готовый файл целиком декодируется и сверяется по длительности.")
+        t("ui.ripping.the-finished-file-is-fully-decoded")
     } else {
-        t("Проверка после конвертации выключена в настройках.")
+        t("ui.ripping.post-conversion-verification-is-off-in")
     };
-    metamus_i18n::fill(t("Apple AudioToolbox, True VBR {aac_quality} — тот же кодек и режим, что в Apple Music, и \
-         Apple Music. {check}"), &[("aac_quality", &(aac_quality)), ("check", &(check))])
+    metamus_i18n::fill(
+        t("ui.ripping.apple-audiotoolbox-true-vbr-aac-quality"),
+        &[("aac_quality", &(aac_quality)), ("check", &(check))],
+    )
 }
 
 /// Строка назначения: сколько файлов, куда и с каким расширением.
@@ -1579,7 +1640,7 @@ fn destination_summary(
 ) -> String {
     match destination {
         Destination::Source => metamus_i18n::fill(
-            t("{count} {files_word} → Рядом с исходником · *.{extension}"),
+            t("ui.ripping.count-files-word-to-next-to"),
             &[
                 ("count", &(count)),
                 ("files_word", &(files_word)),
@@ -1587,7 +1648,7 @@ fn destination_summary(
             ],
         ),
         Destination::Converted if parent_names.len() == 1 => metamus_i18n::fill(
-            t("{count} {files_word} → {}/Конвертировано/ · *.{extension}"),
+            t("ui.ripping.count-files-word-to-converted-extension"),
             &[
                 ("count", &(count)),
                 ("files_word", &(files_word)),
@@ -1596,7 +1657,7 @@ fn destination_summary(
             ],
         ),
         Destination::Converted if parent_names.is_empty() => metamus_i18n::fill(
-            t("{count} {files_word} → Конвертировано/ · *.{extension}"),
+            t("ui.ripping.count-files-word-to-converted-extension-2"),
             &[
                 ("count", &(count)),
                 ("files_word", &(files_word)),
@@ -1604,7 +1665,7 @@ fn destination_summary(
             ],
         ),
         Destination::Converted => metamus_i18n::fill(
-            t("{count} {files_word} → Конвертировано/ в {} {} · *.{extension}"),
+            t("ui.ripping.count-files-word-to-converted-in"),
             &[
                 ("count", &(count)),
                 ("files_word", &(files_word)),
@@ -1620,7 +1681,7 @@ fn destination_summary(
                     folder.display()
                 ),
                 None => metamus_i18n::fill(
-                    t("{count} {files_word} → Папка не выбрана · *.{extension}"),
+                    t("ui.ripping.count-files-word-to-no-folder"),
                     &[
                         ("count", &(count)),
                         ("files_word", &(files_word)),
@@ -1634,12 +1695,9 @@ fn destination_summary(
 
 /// «в 2 папках», «в 21 папке».
 fn folders_word(count: usize) -> &'static str {
-    let last_two = count % 100;
-    let last = count % 10;
-    if last == 1 && last_two != 11 {
-        t("папке")
-    } else {
-        t("папках")
+    match metamus_i18n::plural_index(count) {
+        0 => t("ui.ripping.folder"),
+        _ => t("ui.ripping.folders"),
     }
 }
 
@@ -1736,7 +1794,7 @@ fn resolved_destination(config: &RippingConfig) -> Destination {
 
 /// Системный диалог выбора папки через `osascript`.
 fn choose_folder() -> Result<Option<PathBuf>, String> {
-    choose_folder_with_prompt("Выберите папку для конвертации")
+    choose_folder_with_prompt("ui.ripping.choose-a-folder-for-conversion")
 }
 
 /// Системный выбор папки с произвольной подсказкой: тем же диалогом
@@ -1749,7 +1807,7 @@ pub(crate) fn choose_folder_with_prompt(prompt: &str) -> Result<Option<PathBuf>,
         .output()
         .map_err(|error| {
             metamus_i18n::fill(
-                t("не удалось открыть выбор папки: {error}"),
+                t("ui.ripping.could-not-open-the-folder-picker"),
                 &[("error", &(error))],
             )
         })?;
@@ -1759,14 +1817,14 @@ pub(crate) fn choose_folder_with_prompt(prompt: &str) -> Result<Option<PathBuf>,
             return Ok(None);
         }
         return Err(metamus_i18n::fill(
-            t("выбор папки не удался: {}"),
+            t("ui.ripping.folder-selection-failed"),
             &[("0", &(last_error_line(&output.stderr)))],
         ));
     }
 
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if text.is_empty() {
-        return Err(t("osascript не вернул папку").to_string());
+        return Err(t("ui.ripping.osascript-returned-no-folder").to_string());
     }
     let trimmed = text.trim_end_matches('/');
     let folder = if trimmed.is_empty() {
@@ -1796,7 +1854,7 @@ fn music_available() -> Result<(), String> {
         .output()
         .map_err(|error| {
             metamus_i18n::fill(
-                t("osascript не запустился: {error}"),
+                t("ui.ripping.osascript-failed-to-start-error"),
                 &[("error", &(error))],
             )
         })?;
@@ -1804,7 +1862,7 @@ fn music_available() -> Result<(), String> {
         Ok(())
     } else {
         Err(metamus_i18n::fill(
-            t("Music недоступен: {}"),
+            t("ui.ripping.music-is-unavailable-2"),
             &[("0", &(last_error_line(&output.stderr)))],
         ))
     }
@@ -1832,7 +1890,7 @@ fn add_to_music(path: &Path) -> Result<(), String> {
         .output()
         .map_err(|error| {
             metamus_i18n::fill(
-                t("osascript не запустился: {error}"),
+                t("ui.ripping.osascript-failed-to-start-error"),
                 &[("error", &(error))],
             )
         })?;
@@ -1840,7 +1898,7 @@ fn add_to_music(path: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(metamus_i18n::fill(
-            t("Music не принял {}: {}"),
+            t("ui.ripping.music-rejected"),
             &[
                 ("0", &(path.display())),
                 ("1", &(last_error_line(&output.stderr))),
@@ -1879,12 +1937,12 @@ fn convert_one(
     custom_folder: Option<&Path>,
 ) -> Outcome {
     let Some(directory) = options.destination.directory(source, custom_folder) else {
-        return Outcome::Failed(t("Папка не выбрана").to_string());
+        return Outcome::Failed(t("ui.ripping.no-folder-selected").to_string());
     };
     if options.destination != Destination::Source {
         if let Err(error) = fs::create_dir_all(&directory) {
             return Outcome::Failed(metamus_i18n::fill(
-                t("не удалось создать {}: {error}"),
+                t("ui.ripping.could-not-create-error"),
                 &[("0", &(directory.display())), ("error", &(error))],
             ));
         }
@@ -1896,7 +1954,7 @@ fn convert_one(
         .destination
         .target_path(source, options.format, custom_folder)
     else {
-        return Outcome::Failed(t("Папка не выбрана").to_string());
+        return Outcome::Failed(t("ui.ripping.no-folder-selected").to_string());
     };
     if target.exists() {
         return Outcome::Skipped;
@@ -1919,7 +1977,10 @@ fn convert_one(
             }
             Ok(output) => {
                 last_error = if output.status.success() {
-                    metamus_i18n::fill(t("ffmpeg не создал {}"), &[("0", &(temp.display()))])
+                    metamus_i18n::fill(
+                        t("ui.ripping.ffmpeg-did-not-create"),
+                        &[("0", &(temp.display()))],
+                    )
                 } else {
                     last_error_line(&output.stderr)
                 };
@@ -1927,7 +1988,7 @@ fn convert_one(
             Err(error) => {
                 let _ = fs::remove_file(&temp);
                 return Outcome::Failed(metamus_i18n::fill(
-                    t("ffmpeg не запустился: {error}"),
+                    t("ui.ripping.ffmpeg-failed-to-start-error"),
                     &[("error", &(error))],
                 ));
             }
@@ -1943,7 +2004,7 @@ fn convert_one(
         if let Err(error) = verify_output(ffmpeg, source, &temp) {
             let _ = fs::remove_file(&temp);
             return Outcome::Failed(metamus_i18n::fill(
-                t("проверка не прошла: {error}"),
+                t("ui.ripping.verification-failed-error"),
                 &[("error", &(error))],
             ));
         }
@@ -1983,13 +2044,13 @@ fn verify_output(ffmpeg: &Path, source: &Path, output: &Path) -> Result<(), Stri
         .output()
         .map_err(|error| {
             metamus_i18n::fill(
-                t("не удалось запустить проверку: {error}"),
+                t("ui.ripping.could-not-start-verification-error"),
                 &[("error", &(error))],
             )
         })?;
     if !decoded.status.success() || !decoded.stderr.is_empty() {
         return Err(metamus_i18n::fill(
-            t("не декодируется: {}"),
+            t("ui.ripping.does-not-decode"),
             &[("0", &(last_error_line(&decoded.stderr)))],
         ));
     }
@@ -2006,7 +2067,7 @@ fn verify_output(ffmpeg: &Path, source: &Path, output: &Path) -> Result<(), Stri
     };
     if (expected - actual).abs() > DURATION_TOLERANCE {
         return Err(metamus_i18n::fill(
-            t("длительность {actual} с вместо {expected} с"),
+            t("ui.ripping.duration-actual-s-instead-of-expected"),
             &[
                 ("actual", &(format!("{actual:.1}"))),
                 ("expected", &(format!("{expected:.1}"))),
@@ -2143,7 +2204,7 @@ fn publish(temp: &Path, target: &Path) -> Result<bool, String> {
         Err(error) => {
             let _ = fs::remove_file(temp);
             Err(metamus_i18n::fill(
-                t("не удалось сохранить {}: {error}"),
+                t("ui.ripping.could-not-save-error"),
                 &[("0", &(target.display())), ("error", &(error))],
             ))
         }
@@ -2158,7 +2219,7 @@ fn last_error_line(stderr: &[u8]) -> String {
         .rev()
         .find(|line| !line.trim().is_empty())
         .map(str::trim)
-        .unwrap_or(t("ffmpeg завершился с ошибкой"));
+        .unwrap_or(t("ui.ripping.ffmpeg-exited-with-an-error"));
     if line.chars().count() > ERROR_TAIL_CHARS {
         format!(
             "{}…",
@@ -2193,10 +2254,10 @@ mod tests {
 
     #[test]
     fn panel_sections_use_ui_titles() {
-        assert_eq!(PanelSection::Format.title(), "Формат");
-        assert_eq!(PanelSection::Destination.title(), "Куда сохранять");
-        assert_eq!(PanelSection::Quality.title(), "Качество");
-        assert_eq!(PanelSection::Metadata.title(), "Теги и обложка");
+        assert_eq!(PanelSection::Format.title(), "Format");
+        assert_eq!(PanelSection::Destination.title(), "Save To");
+        assert_eq!(PanelSection::Quality.title(), "Quality");
+        assert_eq!(PanelSection::Metadata.title(), "Tags & Cover");
         assert_eq!(PanelSection::Music.title(), "Apple Music");
     }
 
@@ -2204,37 +2265,37 @@ mod tests {
     fn footer_hints_name_the_first_blocking_reason() {
         assert_eq!(
             footer_hint(false, false, false, false, 0),
-            Some("Выберите треки")
+            Some("Select tracks")
         );
         assert_eq!(
             footer_hint(false, false, false, true, 3),
-            Some("выберите папку")
+            Some("choose a folder")
         );
         assert_eq!(
             footer_hint(false, true, false, false, 3),
-            Some("нужен ffmpeg")
+            Some("ffmpeg is required")
         );
         assert_eq!(
             footer_hint(false, false, true, false, 3),
-            Some("проверяю ffmpeg…")
+            Some("checking ffmpeg…")
         );
         assert_eq!(
             footer_hint(true, false, false, false, 0),
-            Some("выбираю папку…")
+            Some("choosing a folder…")
         );
         assert_eq!(footer_hint(false, false, false, false, 2), None);
         // Приоритет: выбор папки важнее ffmpeg, ffmpeg важнее выделения.
         assert_eq!(
             footer_hint(true, true, true, true, 0),
-            Some("выбираю папку…")
+            Some("choosing a folder…")
         );
         assert_eq!(
             footer_hint(false, true, true, true, 0),
-            Some("нужен ffmpeg")
+            Some("ffmpeg is required")
         );
         assert_eq!(
             footer_hint(false, false, true, true, 0),
-            Some("проверяю ffmpeg…")
+            Some("checking ffmpeg…")
         );
     }
 
@@ -2243,7 +2304,7 @@ mod tests {
         assert_eq!(DEFAULT_AAC_QUALITY, 127);
         assert!(music_description(127).contains("True VBR 127"));
         assert!(music_description(91).contains("True VBR 91"));
-        assert!(!music_description(127).contains("кбит/с"));
+        assert!(!music_description(127).contains("kbps"));
     }
 
     #[test]
@@ -2251,7 +2312,7 @@ mod tests {
         let source = Path::new("/music/album/song.flac");
         assert_eq!(
             Destination::Converted.target_path(source, TargetFormat::Mp3, None),
-            Some(PathBuf::from("/music/album/Конвертировано/song.mp3"))
+            Some(PathBuf::from("/music/album/Converted/song.mp3"))
         );
     }
 
@@ -2274,11 +2335,11 @@ mod tests {
         let parents = vec!["album".to_string()];
         assert_eq!(
             destination_summary(3, "файла", Destination::Converted, "mp3", &parents, None),
-            "3 файла → album/Конвертировано/ · *.mp3"
+            "3 файла → album/Converted/ · *.mp3"
         );
         assert_eq!(
             destination_summary(1, "файл", Destination::Source, "flac", &parents, None),
-            "1 файл → Рядом с исходником · *.flac"
+            "1 файл → Next to source · *.flac"
         );
     }
 
@@ -2298,7 +2359,7 @@ mod tests {
         );
         assert_eq!(
             destination_summary(1, "файл", Destination::Custom, "m4a", &parents, None),
-            "1 файл → Папка не выбрана · *.m4a"
+            "1 файл → No folder selected · *.m4a"
         );
     }
 
@@ -2306,15 +2367,16 @@ mod tests {
     fn summary_for_multiple_folders_has_no_ellipsis() {
         let parents = vec!["one".to_string(), "two".to_string()];
         let line = destination_summary(2, "файла", Destination::Converted, "flac", &parents, None);
-        assert_eq!(line, "2 файла → Конвертировано/ в 2 папках · *.flac");
+        assert_eq!(line, "2 файла → Converted/ in 2 folders · *.flac");
         assert!(!line.contains('…'));
 
         let line = destination_summary(1, "файл", Destination::Converted, "mp3", &[], None);
-        assert_eq!(line, "1 файл → Конвертировано/ · *.mp3");
+        assert_eq!(line, "1 файл → Converted/ · *.mp3");
         assert!(!line.contains('…'));
 
-        assert_eq!(folders_word(21), "папке");
-        assert_eq!(folders_word(11), "папках");
+        assert_eq!(folders_word(21), "folders");
+        assert_eq!(folders_word(11), "folders");
+        assert_eq!(folders_word(1), "folder");
     }
 
     #[test]
@@ -2424,13 +2486,13 @@ mod tests {
 
     #[test]
     fn aac_quality_presets_have_labels_and_hints() {
-        assert_eq!(aac_quality_label(127), "Максимум");
-        assert_eq!(aac_quality_label(91), "Среднее");
-        assert!(aac_quality_tooltip(127).contains("лучшее качество"));
+        assert_eq!(aac_quality_label(127), "Maximum");
+        assert_eq!(aac_quality_label(91), "Medium");
+        assert!(aac_quality_tooltip(127).contains("best quality"));
         assert!(aac_quality_note(127, true).contains("True VBR 127"));
-        assert!(aac_quality_note(127, true).contains("декодируется"));
-        assert!(aac_quality_note(127, false).contains("выключена"));
-        assert!(!aac_quality_note(127, false).contains("декодируется"));
+        assert!(aac_quality_note(127, true).contains("decoded"));
+        assert!(aac_quality_note(127, false).contains("off"));
+        assert!(!aac_quality_note(127, false).contains("decoded"));
     }
 
     #[test]
@@ -2482,13 +2544,13 @@ mod tests {
 
     #[test]
     fn summary_marks_verified_only_when_enabled() {
-        assert!(run_summary(false, 3, 1, 0, true).contains("готово: 3 (проверено)"));
-        assert!(!run_summary(false, 3, 1, 0, false).contains("проверено"));
-        assert!(!run_summary(false, 0, 2, 0, true).contains("проверено"));
-        assert!(run_summary(true, 1, 2, 1, true).starts_with("остановлено:"));
+        assert!(run_summary(false, 3, 1, 0, true).contains("done: 3 (verified)"));
+        assert!(!run_summary(false, 3, 1, 0, false).contains("verified"));
+        assert!(!run_summary(false, 0, 2, 0, true).contains("verified"));
+        assert!(run_summary(true, 1, 2, 1, true).starts_with("stopped:"));
         assert_eq!(
             run_summary(false, 2, 1, 1, false),
-            "готово: 2, пропущено: 1, ошибок: 1"
+            "done: 2, skipped: 1, errors: 1"
         );
     }
 
@@ -2520,11 +2582,11 @@ mod tests {
 
     #[test]
     fn flac_levels_have_human_labels_and_hints() {
-        assert_eq!(flac_level_label(0), "Быстро");
-        assert_eq!(flac_level_label(5), "Баланс");
-        assert_eq!(flac_level_label(8), "Максимум");
-        assert!(flac_level_tooltip(0).contains("быстрее и больше"));
-        assert!(flac_level_tooltip(8).contains("медленнее и меньше"));
+        assert_eq!(flac_level_label(0), "Fast");
+        assert_eq!(flac_level_label(5), "Balanced");
+        assert_eq!(flac_level_label(8), "Maximum");
+        assert!(flac_level_tooltip(0).contains("faster and larger"));
+        assert!(flac_level_tooltip(8).contains("slower and smaller"));
     }
 
     #[test]

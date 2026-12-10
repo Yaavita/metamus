@@ -186,7 +186,7 @@ struct Opened {
 fn open_audio(path: &Path) -> Result<Opened, String> {
     let file = File::open(path).map_err(|error| {
         metamus_i18n::fill(
-            t("не удалось открыть файл: {error}"),
+            t("core.spectrum.could-not-open-file-error"),
             &[("error", &(error))],
         )
     })?;
@@ -206,7 +206,7 @@ fn open_audio(path: &Path) -> Result<Opened, String> {
         )
         .map_err(|error| {
             metamus_i18n::fill(
-                t("формат не поддержан (flac/mp3/m4a/wav/ogg): {error}"),
+                t("core.spectrum.unsupported-format-flac-mp3-m4a-wav"),
                 &[("error", &(error))],
             )
         })?;
@@ -222,9 +222,9 @@ fn open_audio(path: &Path) -> Result<Opened, String> {
                 track.codec_params.sample_rate.is_some() || track.codec_params.channels.is_some()
             })
             .or_else(|| format.default_track())
-            .ok_or_else(|| t("в файле нет аудиодорожки").to_string())?;
+            .ok_or_else(|| t("core.spectrum.the-file-has-no-audio-track").to_string())?;
         if track.codec_params.codec == CODEC_TYPE_NULL {
-            return Err(t("кодек дорожки не распознан").to_string());
+            return Err(t("core.spectrum.track-codec-not-recognized").to_string());
         }
         let params: CodecParameters = track.codec_params.clone();
         (
@@ -239,7 +239,10 @@ fn open_audio(path: &Path) -> Result<Opened, String> {
     let decoder = symphonia::default::get_codecs()
         .make(&codec_params, &DecoderOptions::default())
         .map_err(|error| {
-            metamus_i18n::fill(t("кодек не поддержан: {error}"), &[("error", &(error))])
+            metamus_i18n::fill(
+                t("core.spectrum.unsupported-codec-error"),
+                &[("error", &(error))],
+            )
         })?;
 
     Ok(Opened {
@@ -307,7 +310,7 @@ fn compute_windowed(
 
                     for window in start..end {
                         if is_cancelled(cancel) {
-                            return Err(t("расчёт отменён").to_string());
+                            return Err(t("core.spectrum.computation-cancelled").to_string());
                         }
                         read_window(
                             &mut opened,
@@ -336,7 +339,7 @@ fn compute_windowed(
         for handle in handles {
             match handle.join() {
                 Ok(result) => results.push(result?),
-                Err(_) => return Err(t("поток расчёта спектрограммы упал").to_string()),
+                Err(_) => return Err(t("core.spectrum.the-spectrogram-worker-crashed").to_string()),
             }
         }
         Ok(results)
@@ -395,7 +398,7 @@ fn compute_sequential(
 
     loop {
         if is_cancelled(cancel) {
-            return Err(t("расчёт отменён").to_string());
+            return Err(t("core.spectrum.computation-cancelled").to_string());
         }
         let packet = match opened.format.next_packet() {
             Ok(packet) => packet,
@@ -406,7 +409,7 @@ fn compute_sequential(
             }
             Err(error) => {
                 return Err(metamus_i18n::fill(
-                    t("ошибка чтения файла: {error}"),
+                    t("core.spectrum.file-read-error-error"),
                     &[("error", &(error))],
                 ))
             }
@@ -427,7 +430,7 @@ fn compute_sequential(
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(error) => {
                 return Err(metamus_i18n::fill(
-                    t("ошибка декодирования: {error}"),
+                    t("core.spectrum.decode-error-error"),
                     &[("error", &(error))],
                 ))
             }
@@ -435,10 +438,10 @@ fn compute_sequential(
     }
 
     if samples.is_empty() {
-        return Err(t("в файле нет аудиосэмплов").to_string());
+        return Err(t("core.spectrum.the-file-has-no-audio-samples").to_string());
     }
     if sample_rate == 0 {
-        return Err(t("не удалось определить частоту дискретизации").to_string());
+        return Err(t("core.spectrum.could-not-determine-the-sample-rate").to_string());
     }
     Ok(build(&samples, sample_rate))
 }
@@ -467,7 +470,7 @@ fn read_window(
             )
             .map_err(|error| {
                 metamus_i18n::fill(
-                    t("формат не поддержал перемотку: {error}"),
+                    t("core.spectrum.the-format-does-not-support-seeking"),
                     &[("error", &(error))],
                 )
             })?;
@@ -486,7 +489,7 @@ fn read_window(
             }
             Err(error) => {
                 return Err(metamus_i18n::fill(
-                    t("ошибка чтения файла: {error}"),
+                    t("core.spectrum.file-read-error-error"),
                     &[("error", &(error))],
                 ))
             }
@@ -512,7 +515,10 @@ fn read_window(
                         spec,
                     ));
                 }
-                let buffer = &mut sample_buffer.as_mut().expect("буфер только что создан").0;
+                let buffer = &mut sample_buffer
+                    .as_mut()
+                    .expect("core.spectrum.buffer-just-created")
+                    .0;
                 buffer.copy_interleaved_ref(decoded);
                 let data = buffer.samples();
 
@@ -532,7 +538,7 @@ fn read_window(
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(error) => {
                 return Err(metamus_i18n::fill(
-                    t("ошибка декодирования: {error}"),
+                    t("core.spectrum.decode-error-error"),
                     &[("error", &(error))],
                 ))
             }
@@ -579,7 +585,10 @@ fn copy_mono(
             spec,
         ));
     }
-    let buffer = &mut sample_buffer.as_mut().expect("буфер только что создан").0;
+    let buffer = &mut sample_buffer
+        .as_mut()
+        .expect("core.spectrum.buffer-just-created")
+        .0;
     buffer.copy_interleaved_ref(decoded);
     for frame in buffer.samples().chunks(channels) {
         let sum: f32 = frame.iter().copied().sum();

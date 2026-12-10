@@ -143,14 +143,16 @@ fn group_key(track: &Track) -> GroupKey {
 
 fn group_label(artist: &str, album: &str, disc: u16) -> String {
     let mut label = match (artist.is_empty(), album.is_empty()) {
-        (true, true) => t("без альбома").to_string(),
+        (true, true) => t("core.tools.no-album").to_string(),
         (true, false) => album.to_string(),
-        (false, true) => metamus_i18n::fill(t("{artist} — без альбома"), &[("artist", &(artist))]),
+        (false, true) => {
+            metamus_i18n::fill(t("core.tools.artist-no-album"), &[("artist", &(artist))])
+        }
         (false, false) => format!("{artist} — {album}"),
     };
     if disc > 1 {
         label.push_str(&metamus_i18n::fill(
-            t(" · диск {disc}"),
+            t("core.tools.disc-disc"),
             &[("disc", &(disc))],
         ));
     }
@@ -166,7 +168,7 @@ fn track_label(track: &Track) -> String {
         .file
         .as_ref()
         .map(|file| file.file_name().to_string())
-        .unwrap_or_else(|| t("без названия").to_string())
+        .unwrap_or_else(|| t("core.tools.untitled").to_string())
 }
 
 /// Сгруппировать треки по артисту альбома, альбому и диску и пронумеровать
@@ -311,20 +313,20 @@ impl CsvField {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Path => t("Путь"),
-            Self::Artist => t("Исполнитель"),
-            Self::Title => t("Название"),
-            Self::Album => t("Альбом"),
-            Self::AlbumArtist => t("Артист альбома"),
-            Self::Year => t("Год"),
-            Self::TrackNumber => t("Трек"),
-            Self::TotalTracks => t("Всего треков"),
-            Self::DiscNumber => t("Диск"),
-            Self::Genre => t("Жанр"),
-            Self::Duration => t("Длительность"),
-            Self::Format => t("Формат"),
-            Self::Bitrate => t("Битрейт"),
-            Self::Size => t("Размер"),
+            Self::Path => t("common.path"),
+            Self::Artist => t("common.artist"),
+            Self::Title => t("common.title"),
+            Self::Album => t("common.album"),
+            Self::AlbumArtist => t("common.album-artist"),
+            Self::Year => t("common.year"),
+            Self::TrackNumber => t("common.track-2"),
+            Self::TotalTracks => t("common.track-count"),
+            Self::DiscNumber => t("common.disc"),
+            Self::Genre => t("common.genre"),
+            Self::Duration => t("core.tools.duration"),
+            Self::Format => t("common.format"),
+            Self::Bitrate => t("common.bitrate"),
+            Self::Size => t("common.size"),
         }
     }
 
@@ -575,7 +577,7 @@ fn parse_records(text: &str, delimiter: char) -> Result<Vec<(usize, Vec<String>)
 
     if in_quotes {
         return Err(metamus_i18n::fill(
-            t("незакрытая кавычка в строке {record_line}"),
+            t("core.tools.unclosed-quote-on-line-record-line"),
             &[("record_line", &(record_line))],
         ));
     }
@@ -596,10 +598,10 @@ pub fn parse_csv(text: &str) -> Result<CsvDocument, String> {
     let delimiter = detect_delimiter(text);
     let records = parse_records(text, delimiter)?;
     let Some((_, header)) = records.first() else {
-        return Err(t("CSV пуст").to_string());
+        return Err(t("core.tools.csv-is-empty").to_string());
     };
     if header.iter().all(|value| value.trim().is_empty()) {
-        return Err(t("в CSV нет шапки").to_string());
+        return Err(t("core.tools.csv-has-no-header").to_string());
     }
 
     let mut problems = Vec::new();
@@ -617,7 +619,7 @@ pub fn parse_csv(text: &str) -> Result<CsvDocument, String> {
                     columns.insert(index, field);
                 } else {
                     problems.push(metamus_i18n::fill(
-                        t("столбец «{name}» встречается дважды"),
+                        t("core.tools.column-name-appears-twice"),
                         &[("name", &(name))],
                     ));
                 }
@@ -626,14 +628,14 @@ pub fn parse_csv(text: &str) -> Result<CsvDocument, String> {
         }
     }
     if !seen.contains(&CsvField::Path) {
-        return Err(t("в CSV нет столбца path").to_string());
+        return Err(t("core.tools.csv-has-no-path-column").to_string());
     }
 
     let mut rows = Vec::new();
     for (line, values) in records.iter().skip(1) {
         if values.len() > header.len() {
             problems.push(metamus_i18n::fill(
-                t("строка {line}: полей больше, чем в шапке ({} против {})"),
+                t("core.tools.line-line-more-fields-than-in"),
                 &[
                     ("line", &(line)),
                     ("1", &(values.len())),
@@ -656,7 +658,7 @@ pub fn parse_csv(text: &str) -> Result<CsvDocument, String> {
         }
         if row.path.is_empty() {
             problems.push(metamus_i18n::fill(
-                t("строка {line}: пустой path — пропущено"),
+                t("core.tools.line-line-empty-path-skipped"),
                 &[("line", &(line))],
             ));
             continue;
@@ -771,7 +773,7 @@ pub fn csv_import_plan(doc: &CsvDocument, tracks: &[&Track]) -> CsvImportPlan {
         };
         if !used.insert(track.id) {
             plan.problems.push(metamus_i18n::fill(
-                t("строка {}: трек «{}» уже встречался в CSV — пропущено"),
+                t("core.tools.line-track-already-appeared-in-the"),
                 &[("0", &(row.line)), ("1", &(track_label(track)))],
             ));
             continue;
@@ -791,7 +793,7 @@ pub fn csv_import_plan(doc: &CsvDocument, tracks: &[&Track]) -> CsvImportPlan {
             }
             if field.is_numeric() && next.parse::<u16>().is_err() {
                 plan.problems.push(metamus_i18n::fill(
-                    t("строка {}: {} «{next}» — не число, строка пропущена"),
+                    t("core.tools.line-next-is-not-a-number"),
                     &[
                         ("0", &(row.line)),
                         ("1", &(field.label())),
@@ -890,7 +892,7 @@ pub fn apply_field_edits(edits: &[FieldEdit]) -> BatchOutcome {
                         Ok(()) => {}
                         Err(error) => {
                             rollback_errors.push(metamus_i18n::fill(
-                                t("{}: {} — не удалось откатить: {error}"),
+                                t("core.tools.could-not-roll-back-error"),
                                 &[
                                     ("0", &(done.path.display())),
                                     ("1", &(done.field.label())),
@@ -961,16 +963,16 @@ pub const REPLACE_FIELDS: [ReplaceField; 10] = [
 impl ReplaceField {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Title => t("Название"),
-            Self::Artist => t("Исполнитель"),
-            Self::Album => t("Альбом"),
-            Self::AlbumArtist => t("Артист альбома"),
-            Self::Genre => t("Жанр"),
-            Self::Comment => t("Комментарий"),
-            Self::Composer => t("Композитор"),
+            Self::Title => t("common.title"),
+            Self::Artist => t("common.artist"),
+            Self::Album => t("common.album"),
+            Self::AlbumArtist => t("common.album-artist"),
+            Self::Genre => t("common.genre"),
+            Self::Comment => t("common.comment"),
+            Self::Composer => t("common.composer"),
             Self::Copyright => "Copyright",
             Self::Isrc => "ISRC",
-            Self::Key => t("Тональность"),
+            Self::Key => t("common.key"),
         }
     }
 
@@ -1219,7 +1221,7 @@ fn parse_width(format: &str) -> Option<usize> {
 
 fn parse_template(template: &str) -> Result<(Vec<TemplatePart>, bool), String> {
     if template.contains('\\') {
-        return Err(t("для подпапок используйте /, а не \\").to_string());
+        return Err(t("core.tools.use-for-subfolders-not").to_string());
     }
     let chars: Vec<char> = template.chars().collect();
     let mut parts = Vec::new();
@@ -1236,7 +1238,7 @@ fn parse_template(template: &str) -> Result<(Vec<TemplatePart>, bool), String> {
                     continue;
                 }
                 let Some(offset) = chars[index + 1..].iter().position(|ch| *ch == '}') else {
-                    return Err(t("незакрытая скобка { в шаблоне").to_string());
+                    return Err(t("core.tools.unclosed-in-the-template").to_string());
                 };
                 let end = index + 1 + offset;
                 let body: String = chars[index + 1..end].iter().collect();
@@ -1244,7 +1246,7 @@ fn parse_template(template: &str) -> Result<(Vec<TemplatePart>, bool), String> {
                     Some((name, format)) => {
                         let width = parse_width(format.trim()).ok_or_else(|| {
                             metamus_i18n::fill(
-                                t("формат {{{body}}}: нужен вид :02 (только для трека и диска)"),
+                                t("core.tools.format-body-use-02-track-and"),
                                 &[("body", &(body))],
                             )
                         })?;
@@ -1253,10 +1255,13 @@ fn parse_template(template: &str) -> Result<(Vec<TemplatePart>, bool), String> {
                     None => (body.trim(), None),
                 };
                 let field = RenameField::from_name(name).ok_or_else(|| {
-                    metamus_i18n::fill(t("неизвестное поле {{{name}}}"), &[("name", &(name))])
+                    metamus_i18n::fill(t("core.tools.unknown-field-name"), &[("name", &(name))])
                 })?;
                 if width.is_some() && !matches!(field, RenameField::Track | RenameField::Disc) {
-                    return Err(metamus_i18n::fill(t("формат с ведущими нулями допустим только для {{track}} и {{disc}}, не для {{{name}}}"), &[("name", &(name))]));
+                    return Err(metamus_i18n::fill(
+                        t("core.tools.leading-zeros-are-only-allowed-for"),
+                        &[("name", &(name))],
+                    ));
                 }
                 if field == RenameField::Ext {
                     has_extension = true;
@@ -1361,15 +1366,15 @@ pub fn render_rename(template: &str, track: &Track) -> Result<String, String> {
     for raw_component in raw.split('/') {
         let component = tidy_component(raw_component);
         if component.is_empty() {
-            return Err(t("пустая часть пути в шаблоне").to_string());
+            return Err(t("core.tools.empty-path-segment-in-the-template").to_string());
         }
         if component == "." || component == ".." {
-            return Err(t("шаблон не должен выходить за папку трека").to_string());
+            return Err(t("core.tools.the-template-must-stay-inside-the").to_string());
         }
         components.push(component);
     }
     if components.is_empty() {
-        return Err(t("пустое имя файла").to_string());
+        return Err(t("core.tools.empty-file-name").to_string());
     }
     let last = components.len() - 1;
     if !has_extension && !extension.is_empty() {
@@ -1377,11 +1382,11 @@ pub fn render_rename(template: &str, track: &Track) -> Result<String, String> {
         components[last].push_str(&extension);
     }
     if components[last].len() > 240 {
-        return Err(t("слишком длинное имя файла").to_string());
+        return Err(t("core.tools.file-name-too-long").to_string());
     }
     let relative = components.join("/");
     if relative.len() > 900 {
-        return Err(t("слишком длинный путь").to_string());
+        return Err(t("core.tools.path-too-long").to_string());
     }
     Ok(relative)
 }
@@ -1426,12 +1431,12 @@ fn target_path_problem(base: &Path, relative: &str) -> Option<String> {
     for component in Path::new(relative).components() {
         match component {
             std::path::Component::Normal(_) => {}
-            _ => return Some(t("путь должен оставаться внутри папки трека").to_string()),
+            _ => return Some(t("core.tools.the-path-must-stay-inside-the").to_string()),
         }
     }
     let target = base.join(relative);
     if !target.starts_with(base) {
-        return Some(t("путь выходит за папку трека").to_string());
+        return Some(t("core.tools.the-path-leaves-the-track-folder").to_string());
     }
     let base_canonical = fs::canonicalize(base).ok();
     let mut cursor = target.parent();
@@ -1439,7 +1444,7 @@ fn target_path_problem(base: &Path, relative: &str) -> Option<String> {
         if directory == base || directory.exists() {
             if directory.exists() && !directory.is_dir() {
                 return Some(metamus_i18n::fill(
-                    t("на пути «{}» стоит файл"),
+                    t("core.tools.a-file-is-in-the-way"),
                     &[("0", &(directory.display()))],
                 ));
             }
@@ -1447,12 +1452,14 @@ fn target_path_problem(base: &Path, relative: &str) -> Option<String> {
                 match fs::canonicalize(directory) {
                     Ok(canonical) => {
                         if !canonical.starts_with(base_canonical) {
-                            return Some(t("путь выходит за папку трека").to_string());
+                            return Some(
+                                t("core.tools.the-path-leaves-the-track-folder").to_string(),
+                            );
                         }
                     }
                     Err(_) => {
                         return Some(metamus_i18n::fill(
-                            t("не удалось проверить путь «{}»"),
+                            t("core.tools.could-not-check-path"),
                             &[("0", &(directory.display()))],
                         ));
                     }
@@ -1491,7 +1498,7 @@ fn ensure_dirs(parent: &Path, base: &Path) -> Result<Vec<PathBuf>, String> {
             Err(error) => {
                 cleanup_dirs(&created);
                 return Err(metamus_i18n::fill(
-                    t("не удалось создать папку {}: {error}"),
+                    t("core.tools.could-not-create-folder-error"),
                     &[("0", &(directory.display())), ("error", &(error))],
                 ));
             }
@@ -1533,7 +1540,7 @@ pub fn rename_plan(tracks: &[&Track], template: &str) -> RenamePlan {
         }
         let Some(file) = track.file.as_ref() else {
             plan.problems.push(metamus_i18n::fill(
-                t("{}: нет файла"),
+                t("core.tools.no-file"),
                 &[("0", &(track_label(track)))],
             ));
             continue;
@@ -1541,14 +1548,14 @@ pub fn rename_plan(tracks: &[&Track], template: &str) -> RenamePlan {
         let from = PathBuf::from(&file.path);
         let Some(parent) = from.parent() else {
             plan.problems.push(metamus_i18n::fill(
-                t("{}: нет папки у файла"),
+                t("core.tools.the-file-has-no-parent-folder"),
                 &[("0", &(track_label(track)))],
             ));
             continue;
         };
         if !from.exists() {
             plan.problems.push(metamus_i18n::fill(
-                t("{}: файл не найден"),
+                t("core.tools.file-not-found"),
                 &[("0", &(from.display()))],
             ));
             continue;
@@ -1584,7 +1591,7 @@ pub fn rename_plan(tracks: &[&Track], template: &str) -> RenamePlan {
         let key = to.to_string_lossy().to_lowercase();
         if let Some(previous) = targets.insert(key, track_label(track)) {
             plan.problems.push(metamus_i18n::fill(
-                t("«{new_name}» — одно имя у двух треков: {previous} и {}"),
+                t("core.tools.new-name-is-one-name-for"),
                 &[
                     ("new_name", &(new_name)),
                     ("previous", &(previous)),
@@ -1594,7 +1601,7 @@ pub fn rename_plan(tracks: &[&Track], template: &str) -> RenamePlan {
         }
         if to.exists() && !same_file(&from, &to) {
             plan.problems.push(metamus_i18n::fill(
-                t("«{new_name}» уже существует"),
+                t("core.tools.new-name-already-exists"),
                 &[("new_name", &(new_name))],
             ));
         }
@@ -1635,7 +1642,7 @@ pub fn apply_renames(plan: &RenamePlan) -> RenameOutcome {
     if !plan.problems.is_empty() {
         return RenameOutcome {
             done: Vec::new(),
-            errors: vec![t("в плане есть ошибки — ничего не переименовано").to_string()],
+            errors: vec![t("core.tools.the-plan-has-errors-nothing-was").to_string()],
             rolled_back: true,
         };
     }
@@ -1648,21 +1655,21 @@ pub fn apply_renames(plan: &RenamePlan) -> RenameOutcome {
         let mut item_created: Vec<PathBuf> = Vec::new();
         let result = (|| -> Result<(), String> {
             let Some(base) = item.from.parent() else {
-                return Err(t("нет папки у файла").to_string());
+                return Err(t("common.the-file-has-no-parent-folder").to_string());
             };
             // Перепроверяем прямо перед rename: между предпросмотром и кнопкой
             // в папке мог появиться файл-тёзка, а rename на Unix перезаписывает.
             if !item.from.exists() {
-                return Err(t("файл исчез").to_string());
+                return Err(t("core.tools.the-file-is-gone").to_string());
             }
             if item.to.exists() && !same_file(&item.from, &item.to) {
-                return Err(t("имя уже занято другим файлом").to_string());
+                return Err(t("core.tools.the-name-is-taken-by-another").to_string());
             }
             if let Some(problem) = target_path_problem(base, &item.new_name) {
                 return Err(problem);
             }
             let Some(destination_parent) = item.to.parent() else {
-                return Err(t("нет папки назначения").to_string());
+                return Err(t("core.tools.no-destination-folder").to_string());
             };
             item_created = ensure_dirs(destination_parent, base)?;
             if let Some(problem) = target_path_problem(base, &item.new_name) {
@@ -1690,7 +1697,7 @@ pub fn apply_renames(plan: &RenamePlan) -> RenameOutcome {
                         Ok(()) => {}
                         Err(error) => {
                             rollback_errors.push(metamus_i18n::fill(
-                                t("{}: не удалось вернуть — {error}"),
+                                t("core.tools.could-not-restore-error"),
                                 &[("0", &(previous.to.display())), ("error", &(error))],
                             ));
                             still_done.push(previous);
@@ -1736,7 +1743,7 @@ pub fn undo_renames(done: &[RenameDone]) -> (Vec<RenameDone>, Vec<String>) {
         // это тот же файл, сменивший только регистр.
         if item.from.exists() && !same_file(&item.to, &item.from) {
             errors.push(metamus_i18n::fill(
-                t("{} уже существует — вернуть нельзя"),
+                t("core.tools.already-exists-cannot-restore"),
                 &[("0", &(item.from.display()))],
             ));
             continue;
@@ -1744,7 +1751,7 @@ pub fn undo_renames(done: &[RenameDone]) -> (Vec<RenameDone>, Vec<String>) {
         match fs::rename(&item.to, &item.from) {
             Ok(()) => restored.push(item.clone()),
             Err(error) => errors.push(metamus_i18n::fill(
-                t("{}: не удалось вернуть — {error}"),
+                t("core.tools.could-not-restore-error"),
                 &[("0", &(item.to.display())), ("error", &(error))],
             )),
         }
@@ -1845,7 +1852,7 @@ mod tests {
         let plan = numbering_plan(&[&one, &two, &three]);
         assert_eq!(plan.groups.len(), 2);
         assert_eq!(plan.groups[0].label, "VA — Сборник");
-        assert_eq!(plan.groups[1].label, "VA — Сборник · диск 2");
+        assert_eq!(plan.groups[1].label, "VA — Сборник · disc 2");
         assert_eq!(plan.groups[0].members.len(), 2);
         assert_eq!(plan.groups[1].members.len(), 1);
         assert!(plan.edits.iter().filter(|edit| edit.total == 2).count() == 2);
@@ -1975,10 +1982,7 @@ mod tests {
             .fields
             .iter()
             .any(|field| field.field == TagField::Genre && field.next == "Джаз"));
-        assert!(plan
-            .ignored_columns
-            .iter()
-            .any(|name| name == "Длительность"));
+        assert!(plan.ignored_columns.iter().any(|name| name == "Duration"));
         assert_eq!(plan.field_edits().len(), 6);
     }
 
@@ -1996,7 +2000,7 @@ mod tests {
         assert!(plan
             .ignored_columns
             .iter()
-            .any(|column| column == "Длительность"));
+            .any(|column| column == "Duration"));
     }
 
     #[test]
@@ -2025,11 +2029,11 @@ mod tests {
         assert!(plan
             .problems
             .iter()
-            .any(|problem| problem.contains("не число")));
+            .any(|problem| problem.contains("not a number")));
         assert!(plan
             .problems
             .iter()
-            .any(|problem| problem.contains("уже встречался")));
+            .any(|problem| problem.contains("already appeared")));
     }
 
     #[test]
@@ -2216,7 +2220,7 @@ mod tests {
         assert!(plan
             .problems
             .iter()
-            .any(|problem| problem.contains("стоит файл")));
+            .any(|problem| problem.contains("in the way")));
         let outcome = apply_renames(&plan);
         assert!(outcome.done.is_empty());
         assert!(source.exists());
@@ -2240,7 +2244,7 @@ mod tests {
         assert!(plan
             .problems
             .iter()
-            .any(|problem| problem.contains("выходит за папку")));
+            .any(|problem| problem.contains("leaves the track folder")));
 
         let _ = fs::remove_dir_all(&directory);
         let _ = fs::remove_dir_all(&outside);
@@ -2291,7 +2295,7 @@ mod tests {
         assert!(plan
             .problems
             .iter()
-            .any(|problem| problem.contains("уже существует")));
+            .any(|problem| problem.contains("already exists")));
         let outcome = apply_renames(&plan);
         assert!(outcome.done.is_empty());
         assert!(source.exists());
@@ -2309,7 +2313,7 @@ mod tests {
         assert!(plan
             .problems
             .iter()
-            .any(|problem| problem.contains("одно имя у двух треков")));
+            .any(|problem| problem.contains("one name for two tracks")));
 
         let _ = fs::remove_dir_all(&directory);
     }
@@ -2364,7 +2368,7 @@ mod tests {
 
         let outcome = apply_renames(&plan);
         assert!(outcome.done.is_empty());
-        assert!(outcome.errors.iter().any(|error| error.contains("занято")));
+        assert!(outcome.errors.iter().any(|error| error.contains("taken")));
         assert_eq!(fs::read(&source).unwrap(), b"a");
         assert_eq!(fs::read(&target).unwrap(), b"came later");
 

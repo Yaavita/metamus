@@ -150,7 +150,7 @@ fn register_menu_actions(cx: &mut App) {
             eprintln!(
                 "{}",
                 metamus_i18n::fill(
-                    t("не удалось сохранить язык: {error}"),
+                    t("ui.app.could-not-save-language-error"),
                     &[("error", &(error))]
                 )
             );
@@ -290,7 +290,7 @@ fn main() {
                         root
                     },
                 )
-                .expect("не удалось открыть окно Metamus");
+                .expect("ui.app.could-not-open-the-metamus-window");
             let _ = MAIN_WINDOW.set(main_window.into());
 
             cx.activate(true);

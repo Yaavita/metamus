@@ -256,7 +256,7 @@ impl Render for SpectrumPanel {
             if selected > 1 {
                 if let Some(text) = identity {
                     identity = Some(metamus_i18n::fill(
-                        t("{text} · первый из {selected} выбранных"),
+                        t("ui.spectrum.text-first-of-selected-selected"),
                         &[("text", &(text)), ("selected", &(selected))],
                     ));
                 }
@@ -275,22 +275,27 @@ impl Render for SpectrumPanel {
             spectrum_view(rendered, self.hover, identity, self.compact, &theme, cx)
         } else if loading {
             centered_note(
-                t("считаю спектрограмму…"),
-                t("файл декодируется в фоне, окно остаётся отзывчивым"),
+                t("ui.spectrum.computing-spectrogram"),
+                t("ui.spectrum.the-file-decodes-in-the-background"),
                 theme.muted_foreground,
             )
             .into_any_element()
         } else if let Some(error) = error {
-            centered_note(t("не удалось посчитать спектр"), error, theme.danger).into_any_element()
+            centered_note(
+                t("ui.spectrum.could-not-compute-the-spectrum"),
+                error,
+                theme.danger,
+            )
+            .into_any_element()
         } else if has_track {
             centered_note(
-                t("спектрограмма недоступна"),
-                t("у трека нет аудиофайла"),
+                t("ui.spectrum.spectrogram-unavailable"),
+                t("ui.spectrum.the-track-has-no-audio-file"),
                 theme.muted_foreground,
             )
             .into_any_element()
         } else {
-            centered_note(t("Выберите трек"), "", theme.muted_foreground).into_any_element()
+            centered_note(t("common.select-a-track"), "", theme.muted_foreground).into_any_element()
         };
 
         v_flex()
@@ -455,7 +460,7 @@ fn cutoff_badge(cutoff_hz: f32, spectrogram: &Spectrogram, theme: &Theme) -> Div
     let (text, color) = if lost {
         (
             metamus_i18n::fill(
-                t("≈{hz} кГц"),
+                t("ui.spectrum.hz-khz"),
                 &[("hz", &(format!("{:.0}", cutoff_hz / 1000.0)))],
             ),
             theme.warning.opacity(0.75),
@@ -463,7 +468,7 @@ fn cutoff_badge(cutoff_hz: f32, spectrogram: &Spectrogram, theme: &Theme) -> Div
     } else {
         (
             metamus_i18n::fill(
-                t("полоса до {hz} кГц"),
+                t("ui.spectrum.band-up-to-hz-khz"),
                 &[("hz", &(format!("{:.0}", max_hz / 1000.0)))],
             ),
             theme.muted_foreground,
@@ -535,7 +540,7 @@ fn hover_layer(hover: (f32, f32), spectrogram: &Spectrogram, theme: &Theme) -> A
                 .line_height(px(CAPTION_LINE_HEIGHT))
                 .text_color(theme.foreground.opacity(0.9))
                 .child(metamus_i18n::fill(
-                    t("{time} · {hz} кГц · −{db} дБ"),
+                    t("ui.spectrum.time-hz-khz-db-db"),
                     &[
                         ("time", &(format_duration(seconds))),
                         ("hz", &(format!("{:.1}", hz / 1000.0))),
@@ -637,7 +642,10 @@ fn frequency_axis(spectrogram: &Spectrogram, theme: &Theme) -> Div {
         let top = 1.0 - fraction;
         let is_top = index + 1 == ticks.len();
         let label = if is_top {
-            metamus_i18n::fill(t("{hz} кГц"), &[("hz", &(format!("{:.0}", hz / 1000.0)))])
+            metamus_i18n::fill(
+                t("ui.spectrum.hz-khz-2"),
+                &[("hz", &(format!("{:.0}", hz / 1000.0)))],
+            )
         } else {
             format!("{:.0}", hz / 1000.0)
         };
@@ -767,7 +775,7 @@ fn color_bar(theme: &Theme, compact: bool) -> Div {
                     .text_size(px(CAPTION_SIZE))
                     .line_height(px(CAPTION_LINE_HEIGHT))
                     .text_color(label)
-                    .child(t("0 дБ")),
+                    .child(t("ui.spectrum.0-db")),
             )
             .child(
                 div()
@@ -803,7 +811,7 @@ fn track_identity(track: &Track) -> Option<String> {
     parts.push(track.format.label().to_string());
     if file.bitrate_kbps > 0 {
         parts.push(metamus_i18n::fill(
-            t("{} кбит/с"),
+            t("common.kbps"),
             &[("0", &(file.bitrate_kbps))],
         ));
     }
@@ -883,7 +891,7 @@ fn build_image(spectrogram: &Spectrogram) -> Arc<RenderImage> {
     }
 
     let buffer = image::RgbaImage::from_raw(width as u32, height as u32, data)
-        .expect("буфер текстуры точно нужного размера");
+        .expect("ui.spectrum.texture-buffer-is-exactly-the-right");
     let frame = image::Frame::new(buffer);
     Arc::new(RenderImage::new(vec![frame]))
 }

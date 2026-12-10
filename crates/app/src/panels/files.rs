@@ -83,7 +83,7 @@ impl Column {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Number => t("Обложка"),
+            Self::Number => t("ui.files.cover"),
             _ => self.sort_key().label(),
         }
     }
@@ -187,7 +187,7 @@ impl Column {
             Self::Bitrate => track
                 .file
                 .as_ref()
-                .map(|file| metamus_i18n::fill(t("{} кбит/с"), &[("0", &(file.bitrate_kbps))]))
+                .map(|file| metamus_i18n::fill(t("common.kbps"), &[("0", &(file.bitrate_kbps))]))
                 .unwrap_or_default(),
             Self::Size => track
                 .file
@@ -416,7 +416,9 @@ impl FilesPanel {
             let result = cx
                 .background_executor()
                 .spawn(async {
-                    crate::panels::ripping::choose_folder_with_prompt("Выберите папку с музыкой")
+                    crate::panels::ripping::choose_folder_with_prompt(
+                        "ui.files.choose-a-music-folder",
+                    )
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
@@ -560,7 +562,7 @@ impl FilesPanel {
             return;
         };
         let started = self.model.update(cx, |model, cx| {
-            let started = model.begin_write(t("сохраняю…"));
+            let started = model.begin_write(t("common.saving"));
             if started {
                 cx.notify();
             }
@@ -612,7 +614,7 @@ impl FilesPanel {
         });
         if failed > 0 {
             window.push_notification(
-                metamus_i18n::fill(t("запись: {detail}"), &[("detail", &(detail))]),
+                metamus_i18n::fill(t("common.writing-detail"), &[("detail", &(detail))]),
                 cx,
             );
         }
@@ -1291,7 +1293,7 @@ impl FilesPanel {
                             .flex_none()
                             .text_size(px(10.))
                             .text_color(theme.muted_foreground)
-                            .child(t("закреплён")),
+                            .child(t("ui.files.pinned")),
                     )
                 })
         });
@@ -1331,7 +1333,11 @@ impl FilesPanel {
                             .text_size(px(11.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.foreground)
-                            .child(ellipsize(t("Столбцы"), (width - 68.).max(24.), 11.)),
+                            .child(ellipsize(
+                                t("ui.files.columns"),
+                                (width - 68.).max(24.),
+                                11.,
+                            )),
                     )
                     .child(close_button(
                         "chooser-close",
@@ -1400,11 +1406,11 @@ impl FilesPanel {
                 item(
                     if remove_all {
                         metamus_i18n::fill(
-                            t("Убрать выбранные ({selected_count})"),
+                            t("ui.files.remove-selected-selected-count"),
                             &[("selected_count", &(selected_count))],
                         )
                     } else {
-                        t("Убрать из списка").to_string()
+                        t("ui.files.remove-from-list").to_string()
                     },
                     true,
                     theme,
@@ -1425,7 +1431,7 @@ impl FilesPanel {
             )
             .when_some(path.clone(), |this, path| {
                 this.child(
-                    item(t("Прослушать").to_string(), false, theme)
+                    item(t("ui.files.play").to_string(), false, theme)
                         .id("menu-play")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             open_audio_preview(&path);
@@ -1436,7 +1442,7 @@ impl FilesPanel {
             })
             .when_some(path, |this, path| {
                 this.child(
-                    item(t("Показать в папке").to_string(), false, theme)
+                    item(t("ui.files.show-in-folder").to_string(), false, theme)
                         .id("menu-reveal")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let _ = Command::new("open").arg("-R").arg(&path).spawn();
@@ -1451,22 +1457,22 @@ impl FilesPanel {
     fn empty_state(&self, loading: bool, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (title, hint) = if loading {
             (
-                t("Читаю файлы…"),
-                t("это может занять пару секунд — список появится сам"),
+                t("common.reading-files"),
+                t("ui.files.this-may-take-a-few-seconds"),
             )
         } else {
             (
-                t("Перетащите папку или файлы сюда"),
-                t("Программа только читает теги и ничего не меняет без вашего действия"),
+                t("ui.files.drag-a-folder-or-files-here"),
+                t("ui.files.the-app-only-reads-tags-and"),
             )
         };
         let choose = (!loading).then(|| {
             secondary_button(
                 "empty-open-folder",
                 if self.choosing_folder {
-                    t("Выбираю папку…")
+                    t("common.choosing-a-folder")
                 } else {
-                    t("Открыть папку…")
+                    t("common.open-folder")
                 },
                 !self.choosing_folder,
                 cx.listener(|this, _, window, cx| this.choose_folder(window, cx)),

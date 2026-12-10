@@ -24,10 +24,10 @@ impl Module {
     /// Подпись на вкладке.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Meta => t("Мета"),
-            Self::Spectrum => t("Спектр"),
-            Self::Lyrics => t("Текст"),
-            Self::Ripping => t("Риппинг"),
+            Self::Meta => t("common.tags"),
+            Self::Spectrum => t("common.spectrum"),
+            Self::Lyrics => t("common.lyrics"),
+            Self::Ripping => t("common.ripping"),
         }
     }
 }
@@ -40,7 +40,7 @@ mod tests {
     fn tabs_cover_every_module_in_window_order() {
         assert_eq!(
             MODULE_TABS.map(Module::label),
-            ["Мета", "Текст", "Спектр", "Риппинг"]
+            ["Tags", "Lyrics", "Spectrum", "Ripping"]
         );
     }
 

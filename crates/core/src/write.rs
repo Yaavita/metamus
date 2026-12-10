@@ -264,80 +264,80 @@ impl TagField {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Title => t("Название"),
-            Self::Artist => t("Исполнитель"),
-            Self::Album => t("Альбом"),
-            Self::AlbumArtist => t("Артист альбома"),
-            Self::Grouping => t("Группа"),
-            Self::Year => t("Год"),
-            Self::TrackNumber => t("Трек"),
-            Self::TrackTotal => t("Всего треков"),
-            Self::DiscNumber => t("Диск"),
-            Self::DiscTotal => t("Всего дисков"),
-            Self::Compilation => t("Сборник"),
-            Self::Genre => t("Жанр"),
-            Self::Composer => t("Композитор"),
-            Self::Comment => t("Комментарий"),
+            Self::Title => t("common.title"),
+            Self::Artist => t("common.artist"),
+            Self::Album => t("common.album"),
+            Self::AlbumArtist => t("common.album-artist"),
+            Self::Grouping => t("core.write.grouping"),
+            Self::Year => t("common.year"),
+            Self::TrackNumber => t("common.track-2"),
+            Self::TrackTotal => t("common.track-count"),
+            Self::DiscNumber => t("common.disc"),
+            Self::DiscTotal => t("core.write.disc-count"),
+            Self::Compilation => t("common.compilation"),
+            Self::Genre => t("common.genre"),
+            Self::Composer => t("common.composer"),
+            Self::Comment => t("common.comment"),
             Self::Bpm => "BPM",
-            Self::Key => t("Тональность"),
+            Self::Key => t("common.key"),
             Self::Copyright => "Copyright",
             Self::Isrc => "ISRC",
-            Self::Label => t("Лейбл"),
-            Self::Lyrics => t("Текст"),
-            Self::Subtitle => t("Подзаголовок"),
-            Self::SetSubtitle => t("Подзаголовок набора"),
-            Self::Work => t("Произведение"),
-            Self::Movement => t("Часть"),
-            Self::MovementNumber => t("Номер части"),
-            Self::MovementTotal => t("Всего частей"),
-            Self::Mood => t("Настроение"),
-            Self::Language => t("Язык"),
-            Self::Conductor => t("Дирижёр"),
-            Self::Lyricist => t("Автор текста"),
-            Self::Remixer => t("Ремиксер"),
-            Self::Performer => t("Исполнитель партии"),
-            Self::Producer => t("Продюсер"),
-            Self::Arranger => t("Аранжировщик"),
-            Self::Writer => t("Автор песни"),
-            Self::Engineer => t("Инженер"),
-            Self::Publisher => t("Издатель"),
-            Self::CatalogNumber => t("Каталожный номер"),
-            Self::Barcode => t("Штрихкод"),
-            Self::ReleaseCountry => t("Страна выпуска"),
-            Self::License => t("Лицензия"),
-            Self::OriginalReleaseDate => t("Дата оригинального выпуска"),
-            Self::ReleaseDate => t("Дата выпуска"),
-            Self::EncodingTime => t("Время кодирования"),
-            Self::TaggingTime => t("Время тегирования"),
-            Self::OriginalAlbum => t("Оригинальный альбом"),
-            Self::OriginalArtist => t("Оригинальный исполнитель"),
-            Self::OriginalLyricist => t("Оригинальный автор текста"),
-            Self::OriginalFileName => t("Имя исходного файла"),
-            Self::SortAlbum => t("Сортировка: альбом"),
-            Self::SortAlbumArtist => t("Сортировка: артист альбома"),
-            Self::SortArtist => t("Сортировка: исполнитель"),
-            Self::SortComposer => t("Сортировка: композитор"),
-            Self::SortTitle => t("Сортировка: название"),
-            Self::Podcast => t("Подкаст"),
-            Self::PodcastDescription => t("Описание подкаста"),
-            Self::PodcastId => t("ID подкаста"),
-            Self::PodcastUrl => t("Ссылка подкаста"),
-            Self::PodcastKeywords => t("Ключевые слова подкаста"),
-            Self::RadioName => t("Радиостанция"),
-            Self::RadioOwner => t("Владелец радиостанции"),
-            Self::Encoder => t("Кодировщик"),
-            Self::EncodingInfo => t("Параметры кодирования"),
-            Self::EncodedBy => t("Кем закодировано"),
-            Self::FileOwner => t("Владелец файла"),
-            Self::Rating => t("Рейтинг"),
-            Self::Explicit => t("Возрастной ценз"),
-            Self::MediaType => t("Тип носителя"),
-            Self::Credits => t("Благодарности"),
-            Self::ProducerNotice => t("Примечание продюсера"),
-            Self::InvolvedPeople => t("Участники записи"),
-            Self::Website => t("Сайт"),
-            Self::FileType => t("Тип файла"),
-            Self::PlaylistDelay => t("Задержка плейлиста"),
+            Self::Label => t("core.write.label"),
+            Self::Lyrics => t("common.lyrics"),
+            Self::Subtitle => t("core.write.subtitle"),
+            Self::SetSubtitle => t("core.write.set-subtitle"),
+            Self::Work => t("core.write.work"),
+            Self::Movement => t("core.write.movement"),
+            Self::MovementNumber => t("core.write.movement-number"),
+            Self::MovementTotal => t("core.write.movement-count"),
+            Self::Mood => t("core.write.mood"),
+            Self::Language => t("common.language"),
+            Self::Conductor => t("core.write.conductor"),
+            Self::Lyricist => t("core.write.lyricist"),
+            Self::Remixer => t("core.write.remixer"),
+            Self::Performer => t("core.write.performer"),
+            Self::Producer => t("core.write.producer"),
+            Self::Arranger => t("core.write.arranger"),
+            Self::Writer => t("core.write.songwriter"),
+            Self::Engineer => t("core.write.engineer"),
+            Self::Publisher => t("core.write.publisher"),
+            Self::CatalogNumber => t("common.catalog-number"),
+            Self::Barcode => t("core.write.barcode"),
+            Self::ReleaseCountry => t("core.write.release-country"),
+            Self::License => t("core.write.license"),
+            Self::OriginalReleaseDate => t("core.write.original-release-date"),
+            Self::ReleaseDate => t("core.write.release-date"),
+            Self::EncodingTime => t("core.write.encoding-time"),
+            Self::TaggingTime => t("core.write.tagging-time"),
+            Self::OriginalAlbum => t("core.write.original-album"),
+            Self::OriginalArtist => t("core.write.original-artist"),
+            Self::OriginalLyricist => t("core.write.original-lyricist"),
+            Self::OriginalFileName => t("core.write.source-file-name"),
+            Self::SortAlbum => t("core.write.sort-album"),
+            Self::SortAlbumArtist => t("core.write.sort-album-artist"),
+            Self::SortArtist => t("core.write.sort-artist"),
+            Self::SortComposer => t("core.write.sort-composer"),
+            Self::SortTitle => t("core.write.sort-title"),
+            Self::Podcast => t("core.write.podcast"),
+            Self::PodcastDescription => t("common.podcast-description"),
+            Self::PodcastId => t("core.write.podcast-id"),
+            Self::PodcastUrl => t("core.write.podcast-url"),
+            Self::PodcastKeywords => t("core.write.podcast-keywords"),
+            Self::RadioName => t("core.write.radio-station"),
+            Self::RadioOwner => t("core.write.radio-station-owner"),
+            Self::Encoder => t("core.write.encoder"),
+            Self::EncodingInfo => t("core.write.encoding-settings"),
+            Self::EncodedBy => t("common.encoded-by"),
+            Self::FileOwner => t("core.write.file-owner"),
+            Self::Rating => t("core.write.rating"),
+            Self::Explicit => t("core.write.content-rating"),
+            Self::MediaType => t("common.media-type"),
+            Self::Credits => t("core.write.thanks"),
+            Self::ProducerNotice => t("core.write.producer-note"),
+            Self::InvolvedPeople => t("common.performers"),
+            Self::Website => t("core.write.website"),
+            Self::FileType => t("core.write.file-type"),
+            Self::PlaylistDelay => t("common.playlist-delay"),
         }
     }
 
@@ -617,7 +617,10 @@ pub fn write_field(path: &Path, field: TagField, value: Option<&str>) -> Result<
     }
     edit_tag(path, |tag| {
         let key = field.item_key_in(tag.tag_type()).ok_or_else(|| {
-            metamus_i18n::fill(t("у поля {} нет ключа тега"), &[("0", &(field.label()))])
+            metamus_i18n::fill(
+                t("core.write.field-has-no-tag-key"),
+                &[("0", &(field.label()))],
+            )
         })?;
         match value.map(str::trim).filter(|value| !value.is_empty()) {
             Some(value) => {
@@ -668,9 +671,12 @@ fn write_custom_tag(
     value: Option<&str>,
     path: &Path,
 ) -> Result<(), String> {
-    let name = field
-        .custom_name()
-        .ok_or_else(|| metamus_i18n::fill(t("поле {} не кастомное"), &[("0", &(field.label()))]))?;
+    let name = field.custom_name().ok_or_else(|| {
+        metamus_i18n::fill(
+            t("core.write.field-is-not-custom"),
+            &[("0", &(field.label()))],
+        )
+    })?;
     let tag_type = tag.tag_type();
     match tag_type {
         TagType::Id3v2 => {
@@ -715,7 +721,7 @@ fn write_custom_tag(
                 .map_err(|error| error.to_string())
         }
         other => Err(metamus_i18n::fill(
-            t("формат {other} не поддерживает поле {}"),
+            t("core.write.format-other-does-not-support-field"),
             &[("other", &(format!("{other:?}"))), ("0", &(field.label()))],
         )),
     }
@@ -786,7 +792,7 @@ where
         }
         let tag = tagged
             .primary_tag_mut()
-            .ok_or_else(|| t("не удалось создать тег").to_string())?;
+            .ok_or_else(|| t("core.write.could-not-create-tag").to_string())?;
 
         edit(tag)?;
 
@@ -825,11 +831,11 @@ where
     let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
     let directory = path
         .parent()
-        .ok_or_else(|| t("нет папки у файла").to_string())?;
+        .ok_or_else(|| t("common.the-file-has-no-parent-folder").to_string())?;
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| t("странное имя файла").to_string())?;
+        .ok_or_else(|| t("core.write.odd-file-name").to_string())?;
     // Временный файл с тем же расширением: lofty определяет формат по нему.
     let extension = path
         .extension()

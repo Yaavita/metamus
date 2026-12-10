@@ -19,8 +19,8 @@ use crate::settings::{self, LyricsSource};
 use crate::tag_write::{self, TagOutcome};
 use crate::theme;
 
-/// Подпись фонового поиска в общей строке состояния.
-const SEARCH_PROCESS_LABEL: &str = "ищу текст";
+/// Ключ подписи фонового поиска в общей строке состояния.
+const SEARCH_PROCESS_KEY: &str = "ui.lyrics.searching-process";
 /// Поисковик для пакетной кнопки «Поиск в интернете».
 const WEB_SEARCH_URL: &str = "https://duckduckgo.com/?q=";
 /// Поиск текста на LRCLIB в браузере, когда сервисы не нашли его сами.
@@ -112,7 +112,7 @@ impl BatchSearch {
     /// здесь — только короткий итог.
     fn summary(&self) -> String {
         if !self.finished {
-            return t("Ищу текст…").to_string();
+            return t("ui.lyrics.searching-for-lyrics").to_string();
         }
         search_summary(
             self.found_count(),
@@ -232,7 +232,7 @@ impl LyricsPanel {
         let state = cx.new(|cx| {
             InputState::new(window, cx)
                 .multi_line()
-                .placeholder(t("Вставьте текст песни…"))
+                .placeholder(t("ui.lyrics.paste-the-song-lyrics"))
                 .default_value(text)
         });
         let focus_state = state.clone();
@@ -282,7 +282,7 @@ impl LyricsPanel {
         self.model.update(cx, |model, cx| {
             // Язык могли переключить во время поиска: снимаем ярлык на любом.
             for lang in metamus_i18n::Lang::ALL {
-                model.clear_process(metamus_i18n::text(lang, SEARCH_PROCESS_LABEL));
+                model.clear_process(metamus_i18n::text(lang, SEARCH_PROCESS_KEY));
             }
             cx.notify();
         });
@@ -298,7 +298,13 @@ impl LyricsPanel {
             return;
         };
         let text = track.lyrics.clone().unwrap_or_default();
-        self.open_editor(track_id, text, t("Правка тега").to_string(), window, cx);
+        self.open_editor(
+            track_id,
+            text,
+            t("ui.lyrics.edit-tag").to_string(),
+            window,
+            cx,
+        );
     }
 
     /// «Поиск»: один трек — запись найденного, несколько — пакетный поиск
@@ -318,7 +324,7 @@ impl LyricsPanel {
                         .file
                         .as_ref()
                         .map(|file| file.file_name().to_string())
-                        .unwrap_or_else(|| t("Без названия").to_string())
+                        .unwrap_or_else(|| t("ui.lyrics.untitled").to_string())
                 } else {
                     title.clone()
                 };
@@ -375,7 +381,7 @@ impl LyricsPanel {
             return;
         }
         if title.trim().is_empty() {
-            window.push_notification(t("Название не заполнено — искать нечего"), cx);
+            window.push_notification(t("ui.lyrics.title-is-empty-nothing-to-search"), cx);
             return;
         }
 
@@ -431,13 +437,14 @@ impl LyricsPanel {
                                 .await,
                         );
                     } else {
-                        write_error = Some(t("не записано: идёт другая запись").to_string());
+                        write_error =
+                            Some(t("ui.lyrics.not-written-another-write-is-in").to_string());
                     }
                 } else {
-                    write_error = Some(t("не записано: пустой текст").to_string());
+                    write_error = Some(t("ui.lyrics.not-written-empty-lyrics").to_string());
                 }
             } else if matches!(&result, Ok(Some(_))) {
-                write_error = Some(t("не записано: у трека нет пути").to_string());
+                write_error = Some(t("ui.lyrics.not-written-the-track-has-no").to_string());
             }
 
             this.update_in(cx, move |this, window, cx| {
@@ -452,7 +459,7 @@ impl LyricsPanel {
                                 if failed > 0 {
                                     window.push_notification(
                                         metamus_i18n::fill(
-                                            t("Не удалось записать текст: {detail}"),
+                                            t("ui.lyrics.could-not-write-lyrics-detail"),
                                             &[("detail", &(detail))],
                                         ),
                                         cx,
@@ -484,7 +491,7 @@ impl LyricsPanel {
                                 });
                             } else if written {
                                 this.found_note = Some(metamus_i18n::fill(
-                                    t("записан · {}"),
+                                    t("ui.lyrics.written"),
                                     &[("0", &(format_note(&found)))],
                                 ));
                             } else {
@@ -496,19 +503,19 @@ impl LyricsPanel {
                     Ok(None) => {
                         this.set_missing_detail(Some(missing_detail(source)));
                         this.model.update(cx, |model, cx| {
-                            model.finish_write(Some(t("текст не найден").to_string()));
+                            model.finish_write(Some(t("common.no-lyrics-found").to_string()));
                             cx.notify();
                         });
                         cx.notify();
                     }
                     Err(error) => {
                         this.set_missing_detail(Some(metamus_i18n::fill(
-                            t("Поиск текста: {error}"),
+                            t("ui.lyrics.lyrics-search-error"),
                             &[("error", &(error))],
                         )));
                         this.model.update(cx, |model, cx| {
                             model.finish_write(Some(
-                                t("текст не найден: ошибка поиска").to_string(),
+                                t("ui.lyrics.no-lyrics-found-search-error").to_string(),
                             ));
                             cx.notify();
                         });
@@ -536,7 +543,7 @@ impl LyricsPanel {
         let text = query_text(&missing.artist, &missing.title);
         let state = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(t("исполнитель — название"))
+                .placeholder(t("ui.lyrics.artist-title"))
                 .default_value(text)
         });
         let focus_state = state.clone();
@@ -633,7 +640,7 @@ impl LyricsPanel {
 
                 let outcome = if target.query_title.trim().is_empty() {
                     BatchOutcome::NotFound {
-                        detail: t("У трека нет названия — искать нечего").to_string(),
+                        detail: t("ui.lyrics.the-track-has-no-title-nothing").to_string(),
                     }
                 } else {
                     let title = target.query_title;
@@ -686,12 +693,14 @@ impl LyricsPanel {
                                             .await,
                                     );
                                 } else {
-                                    write_note =
-                                        Some(t("не записано: идёт другая запись").to_string());
+                                    write_note = Some(
+                                        t("ui.lyrics.not-written-another-write-is-in").to_string(),
+                                    );
                                 }
                             }
                             None => {
-                                write_note = Some(t("не записано: у трека нет пути").to_string())
+                                write_note =
+                                    Some(t("ui.lyrics.not-written-the-track-has-no").to_string())
                             }
                         }
                     }
@@ -757,7 +766,7 @@ impl LyricsPanel {
         if let Err(error) = std::process::Command::new("open").arg(&url).spawn() {
             window.push_notification(
                 metamus_i18n::fill(
-                    t("Не удалось открыть браузер: {error}"),
+                    t("ui.lyrics.could-not-open-the-browser-error"),
                     &[("error", &(error))],
                 ),
                 cx,
@@ -771,7 +780,7 @@ impl LyricsPanel {
         if let Err(error) = std::process::Command::new("open").arg(&url).spawn() {
             window.push_notification(
                 metamus_i18n::fill(
-                    t("Не удалось открыть браузер: {error}"),
+                    t("ui.lyrics.could-not-open-the-browser-error"),
                     &[("error", &(error))],
                 ),
                 cx,
@@ -807,7 +816,7 @@ impl LyricsPanel {
         cx: &mut Context<Self>,
     ) {
         if self.model.read(cx).track(track_id).is_none() {
-            window.push_notification(t("Этого трека уже нет в списке"), cx);
+            window.push_notification(t("ui.lyrics.this-track-is-no-longer-in"), cx);
             return;
         }
         self.open_editor(track_id, lyrics, note, window, cx);
@@ -842,7 +851,7 @@ impl LyricsPanel {
             return;
         };
         let started = self.model.update(cx, |model, cx| {
-            let started = model.begin_write(t("сохраняю…"));
+            let started = model.begin_write(t("common.saving"));
             if started {
                 cx.notify();
             }
@@ -869,7 +878,7 @@ impl LyricsPanel {
     /// Начать фоновую запись текста; `false` — уже идёт другая.
     fn begin_auto_write(&mut self, cx: &mut Context<Self>) -> bool {
         self.model.update(cx, |model, cx| {
-            let started = model.begin_write(t("записываю текст…"));
+            let started = model.begin_write(t("ui.lyrics.writing-lyrics"));
             if started {
                 cx.notify();
             }
@@ -906,7 +915,7 @@ impl LyricsPanel {
         if failed > 0 {
             window.push_notification(
                 metamus_i18n::fill(
-                    t("Не удалось записать текст: {detail}"),
+                    t("ui.lyrics.could-not-write-lyrics-detail"),
                     &[("detail", &(detail))],
                 ),
                 cx,
@@ -959,7 +968,7 @@ impl LyricsPanel {
                 if failed > 0 {
                     window.push_notification(
                         metamus_i18n::fill(
-                            t("Не удалось записать текст: {detail}"),
+                            t("ui.lyrics.could-not-write-lyrics-detail"),
                             &[("detail", &(detail))],
                         ),
                         cx,
@@ -971,11 +980,11 @@ impl LyricsPanel {
                         .and_then(|results| results.hits.get(index))
                         .map(|hit| {
                             metamus_i18n::fill(
-                                t("текст заменён · {} — {}"),
+                                t("ui.lyrics.lyrics-replaced"),
                                 &[("0", &(hit.track)), ("1", &(hit.artist))],
                             )
                         })
-                        .unwrap_or_else(|| t("текст заменён").to_string());
+                        .unwrap_or_else(|| t("ui.lyrics.lyrics-replaced-2").to_string());
                     this.model.update(cx, |model, cx| {
                         model.finish_write(Some(summary));
                         cx.notify();
@@ -1019,7 +1028,7 @@ impl LyricsPanel {
             )
             .child(ghost_button(
                 "lyrics-batch-close",
-                t("Закрыть"),
+                t("ui.lyrics.close"),
                 true,
                 cx.listener(|this, _, _, cx| this.close_batch(cx)),
                 cx,
@@ -1038,15 +1047,17 @@ impl LyricsPanel {
                 format!("{} · {}", entry.artist, source)
             };
             let (status, status_color) = match (&entry.outcome, &entry.written) {
-                (BatchOutcome::Pending, _) => (t("Ищу…"), theme.muted_foreground),
-                (BatchOutcome::Found(_), Some(Ok(_))) => (t("Записано"), theme.green),
-                (BatchOutcome::Found(_), Some(Err(_))) => (t("Не записано"), theme.warning),
-                (BatchOutcome::Found(_), None) => (t("Найдено"), theme.green),
-                (BatchOutcome::NotFound { .. }, _) => (t("Не найдено"), theme.yellow),
-                (BatchOutcome::Failed { .. }, _) => (t("Ошибка"), theme.danger),
+                (BatchOutcome::Pending, _) => (t("ui.lyrics.searching"), theme.muted_foreground),
+                (BatchOutcome::Found(_), Some(Ok(_))) => (t("ui.lyrics.written-2"), theme.green),
+                (BatchOutcome::Found(_), Some(Err(_))) => {
+                    (t("ui.lyrics.not-written"), theme.warning)
+                }
+                (BatchOutcome::Found(_), None) => (t("ui.lyrics.found"), theme.green),
+                (BatchOutcome::NotFound { .. }, _) => (t("ui.lyrics.not-found"), theme.yellow),
+                (BatchOutcome::Failed { .. }, _) => (t("ui.lyrics.error"), theme.danger),
             };
             let detail = match (&entry.outcome, &entry.written) {
-                (BatchOutcome::Pending, _) => t("Поиск выполняется").to_string(),
+                (BatchOutcome::Pending, _) => t("ui.lyrics.search-in-progress").to_string(),
                 (BatchOutcome::Found(found), Some(Ok(note))) => {
                     format!("{} · {note}", format_note(found))
                 }
@@ -1071,7 +1082,7 @@ impl LyricsPanel {
                             secondary_button(
                                 ElementId::named_usize("lyrics-batch-variants", index),
                                 metamus_i18n::fill(
-                                    t("Варианты ({})"),
+                                    t("ui.lyrics.options"),
                                     &[("0", &(found.hits.len()))],
                                 ),
                                 true,
@@ -1080,7 +1091,7 @@ impl LyricsPanel {
                                 }),
                                 cx,
                             )
-                            .tooltip(t("Записать другой найденный вариант"))
+                            .tooltip(t("ui.lyrics.write-another-found-option"))
                             .into_any_element(),
                         )
                     } else {
@@ -1092,7 +1103,7 @@ impl LyricsPanel {
                         Some(
                             secondary_button(
                                 ElementId::named_usize("lyrics-batch-open", index),
-                                t("Открыть"),
+                                t("ui.lyrics.open"),
                                 true,
                                 cx.listener(move |this, _, window, cx| {
                                     this.open_found(
@@ -1105,7 +1116,7 @@ impl LyricsPanel {
                                 }),
                                 cx,
                             )
-                            .tooltip(t("Открыть текст в редакторе"))
+                            .tooltip(t("ui.lyrics.open-lyrics-in-the-editor"))
                             .into_any_element(),
                         )
                     }
@@ -1117,14 +1128,14 @@ impl LyricsPanel {
                     Some(
                         ghost_button(
                             ElementId::named_usize("lyrics-batch-web", index),
-                            t("Поиск в интернете"),
+                            t("ui.lyrics.search-the-web"),
                             true,
                             cx.listener(move |this, _, window, cx| {
                                 this.open_web_search(&artist, &title, window, cx);
                             }),
                             cx,
                         )
-                        .tooltip(t("Найти текст в браузере"))
+                        .tooltip(t("ui.lyrics.find-lyrics-in-the-browser"))
                         .into_any_element(),
                     )
                 }
@@ -1213,10 +1224,7 @@ impl LyricsPanel {
                     .text_size(px(10.5))
                     .line_height(px(15.))
                     .text_color(theme.muted_foreground)
-                    .child(t(
-                        "Текст записан автоматически. «Варианты» — заменить другим, \
-                         «Открыть» — поправить вручную.",
-                    )),
+                    .child(t("ui.lyrics.lyrics-were-written-automatically-options")),
             );
         }
         body.into_any_element()
@@ -1230,12 +1238,12 @@ impl LyricsPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = if results.written.is_some() {
-            t("в файл записан первый")
+            t("ui.lyrics.the-first-one-was-written-to")
         } else {
-            t("записать не удалось")
+            t("ui.lyrics.could-not-write")
         };
         let title = metamus_i18n::fill(
-            t("Найдено вариантов: {} · {} · {state}"),
+            t("ui.lyrics.options-found-state"),
             &[
                 ("0", &(results.hits.len())),
                 ("1", &(results.source.label())),
@@ -1259,7 +1267,7 @@ impl LyricsPanel {
             )
             .child(ghost_button(
                 "lyrics-results-close",
-                t("Закрыть"),
+                t("ui.lyrics.close"),
                 true,
                 cx.listener(|this, _, _, cx| this.close_results(cx)),
                 cx,
@@ -1282,19 +1290,19 @@ impl LyricsPanel {
                     .flex_none()
                     .text_size(px(10.5))
                     .text_color(theme.green)
-                    .child(t("Записан"))
+                    .child(t("ui.lyrics.written-3"))
                     .into_any_element()
             } else {
                 secondary_button(
                     ElementId::named_usize("lyrics-variant-write", index),
-                    t("Записать"),
+                    t("ui.lyrics.write"),
                     true,
                     cx.listener(move |this, _, window, cx| {
                         this.write_variant(index, window, cx);
                     }),
                     cx,
                 )
-                .tooltip(t("Заменить текст в теге этим вариантом"))
+                .tooltip(t("ui.lyrics.replace-the-tag-lyrics-with-this"))
                 .into_any_element()
             };
 
@@ -1342,7 +1350,7 @@ impl LyricsPanel {
         let note = results
             .note
             .clone()
-            .unwrap_or_else(|| t("Выберите вариант — он заменит текст в теге.").to_string());
+            .unwrap_or_else(|| t("ui.lyrics.choose-an-option-it-will-replace").to_string());
         v_flex()
             .w_full()
             .flex_1()
@@ -1380,7 +1388,7 @@ impl LyricsPanel {
         let detail = missing
             .detail
             .clone()
-            .unwrap_or_else(|| t("Ищу текст…").to_string());
+            .unwrap_or_else(|| t("ui.lyrics.searching-for-lyrics").to_string());
         let hint = source_hint(settings::lyrics_source());
 
         let mut panel = v_flex()
@@ -1431,14 +1439,14 @@ impl LyricsPanel {
                 )
                 .child(secondary_button(
                     "lyrics-query-cancel",
-                    t("Отмена"),
+                    t("common.cancel"),
                     true,
                     cx.listener(|this, _, _, cx| this.cancel_requery(cx)),
                     cx,
                 ))
                 .child(primary_button(
                     "lyrics-query-run",
-                    t("Найти"),
+                    t("common.find"),
                     !searching,
                     cx.listener(|this, _, window, cx| this.submit_requery(window, cx)),
                     cx,
@@ -1462,7 +1470,7 @@ impl LyricsPanel {
                 let button = match action {
                     MissingAction::Retry => secondary_button(
                         "lyrics-missing-retry",
-                        t("Повторить поиск"),
+                        t("ui.lyrics.search-again"),
                         true,
                         cx.listener(|this, _, window, cx| {
                             let Some(missing) = this.missing.clone() else {
@@ -1480,7 +1488,7 @@ impl LyricsPanel {
                     ),
                     MissingAction::Browser => ghost_button(
                         "lyrics-missing-browser",
-                        t("Открыть в браузере"),
+                        t("ui.lyrics.open-in-browser"),
                         true,
                         cx.listener(|this, _, window, cx| {
                             let Some(missing) = this.missing.clone() else {
@@ -1490,15 +1498,15 @@ impl LyricsPanel {
                         }),
                         cx,
                     )
-                    .tooltip(t("Поиск на lrclib.net")),
+                    .tooltip(t("ui.lyrics.search-on-lrclib-net")),
                     MissingAction::NewQuery => primary_button(
                         "lyrics-missing-query",
-                        t("Поискать по другому запросу"),
+                        t("ui.lyrics.search-with-a-different-query"),
                         missing.query.is_none(),
                         cx.listener(|this, _, window, cx| this.open_requery(window, cx)),
                         cx,
                     )
-                    .tooltip(t("Поле «исполнитель — название» с текущими тегами")),
+                    .tooltip(t("ui.lyrics.the-artist-title-field-prefilled-from")),
                 };
                 actions = actions.child(button);
             }
@@ -1531,12 +1539,12 @@ impl Render for LyricsPanel {
 
         let search_tip = if selected_count > 1 {
             metamus_i18n::fill(
-                t("Найти и записать текст для выбранных треков ({selected_count})"),
+                t("ui.lyrics.find-and-write-lyrics-for-the"),
                 &[("selected_count", &(selected_count))],
             )
         } else {
             metamus_i18n::fill(
-                t("Найти и записать текст {}"),
+                t("ui.lyrics.find-and-write-lyrics"),
                 &[("0", &(source_in_phrase(source)))],
             )
         };
@@ -1548,7 +1556,7 @@ impl Render for LyricsPanel {
                 .h(px(28.))
                 .mb(px(8.))
                 .items_center()
-                .child(section_heading(t("Текст песни"), &theme))
+                .child(section_heading(t("ui.lyrics.song-lyrics"), &theme))
         });
 
         let body = match editing {
@@ -1580,58 +1588,63 @@ impl Render for LyricsPanel {
                         .as_ref()
                         .filter(|missing| Some(missing.track) == track_id)
                     {
-                    Some(missing) => self.missing_view(missing, &theme, cx),
-                    None => match lyrics {
-                        Some(text) => div()
-                            .id("lyrics-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .cursor_pointer()
-                            .tooltip(|window, cx| {
-                                Tooltip::new(t("Нажмите, чтобы изменить текст")).build(window, cx)
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(track_id) = track_id {
-                                    this.edit_tag(track_id, window, cx);
-                                }
-                            }))
-                            .child(
-                                div()
-                                    .pb(px(8.))
-                                    .text_size(px(12.))
-                                    .line_height(px(18.))
-                                    .text_color(theme.foreground.opacity(0.92))
-                                    .child(text),
-                            )
-                            .into_any_element(),
-                        None => v_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(theme.muted_foreground)
-                                    .child(if track.is_some() {
-                                        t("Текста нет")
-                                    } else {
-                                        t("Выберите трек")
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(theme.muted_foreground)
-                                    .child(if track.is_some() {
-                                        metamus_i18n::fill(t("«Изменить» — вставить текст вручную, «Поиск» — найти и записать {}."), &[("0", &(source_in_phrase(source)))])
-                                    } else {
-                                        t("Текст песни появится после выбора трека").to_string()
-                                    }),
-                            )
-                            .into_any_element(),
+                        Some(missing) => self.missing_view(missing, &theme, cx),
+                        None => match lyrics {
+                            Some(text) => div()
+                                .id("lyrics-scroll")
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .cursor_pointer()
+                                .tooltip(|window, cx| {
+                                    Tooltip::new(t("ui.lyrics.click-to-edit-the-lyrics"))
+                                        .build(window, cx)
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(track_id) = track_id {
+                                        this.edit_tag(track_id, window, cx);
+                                    }
+                                }))
+                                .child(
+                                    div()
+                                        .pb(px(8.))
+                                        .text_size(px(12.))
+                                        .line_height(px(18.))
+                                        .text_color(theme.foreground.opacity(0.92))
+                                        .child(text),
+                                )
+                                .into_any_element(),
+                            None => v_flex()
+                                .flex_1()
+                                .min_h_0()
+                                .items_center()
+                                .justify_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme.muted_foreground)
+                                        .child(if track.is_some() {
+                                            t("ui.lyrics.no-lyrics")
+                                        } else {
+                                            t("common.select-a-track")
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .text_color(theme.muted_foreground)
+                                        .child(if track.is_some() {
+                                            metamus_i18n::fill(
+                                                t("ui.lyrics.edit-pastes-lyrics-by-hand-search"),
+                                                &[("0", &(source_in_phrase(source)))],
+                                            )
+                                        } else {
+                                            t("ui.lyrics.song-lyrics-appear-after-you-select")
+                                                .to_string()
+                                        }),
+                                )
+                                .into_any_element(),
                         },
                     },
                 },
@@ -1661,7 +1674,7 @@ impl Render for LyricsPanel {
             if actions.cancel {
                 actions_row = actions_row.child(secondary_button(
                     "lyrics-cancel",
-                    t("Отмена"),
+                    t("common.cancel"),
                     true,
                     cx.listener(|this, _, _, cx| this.cancel_edit(cx)),
                     cx,
@@ -1670,7 +1683,7 @@ impl Render for LyricsPanel {
             if actions.save {
                 actions_row = actions_row.child(primary_button(
                     "lyrics-save",
-                    t("Записать"),
+                    t("ui.lyrics.write"),
                     true,
                     cx.listener(|this, _, window, cx| this.commit(window, cx)),
                     cx,
@@ -1680,25 +1693,25 @@ impl Render for LyricsPanel {
                 let edit_button = if actions.edit_primary {
                     primary_button(
                         "lyrics-edit",
-                        t("Изменить"),
+                        t("ui.lyrics.edit"),
                         actions.edit_enabled,
                         cx.listener(move |this, _, window, cx| {
                             this.edit_tag(track_id, window, cx);
                         }),
                         cx,
                     )
-                    .tooltip(t("Открыть редактор текста"))
+                    .tooltip(t("ui.lyrics.open-the-lyrics-editor"))
                 } else {
                     secondary_button(
                         "lyrics-edit",
-                        t("Изменить"),
+                        t("ui.lyrics.edit"),
                         actions.edit_enabled,
                         cx.listener(move |this, _, window, cx| {
                             this.edit_tag(track_id, window, cx);
                         }),
                         cx,
                     )
-                    .tooltip(t("Открыть редактор текста"))
+                    .tooltip(t("ui.lyrics.open-the-lyrics-editor"))
                 };
                 let search_button = if actions.search_primary {
                     primary_button(
@@ -1783,7 +1796,7 @@ fn panel_actions(editing: bool, searching: bool, has_lyrics: bool) -> PanelActio
             search_primary: false,
             edit_enabled: false,
             search_enabled: false,
-            search_label: t("Поиск"),
+            search_label: t("common.search"),
         };
     }
     PanelActions {
@@ -1797,9 +1810,9 @@ fn panel_actions(editing: bool, searching: bool, has_lyrics: bool) -> PanelActio
         edit_enabled: !searching,
         search_enabled: !searching,
         search_label: if searching {
-            t("Ищу…")
+            t("ui.lyrics.searching")
         } else {
-            t("Поиск")
+            t("common.search")
         },
     }
 }
@@ -1925,7 +1938,7 @@ fn auto_write_hit(found: &FoundLyrics) -> Option<&LyricsHit> {
 /// Статус поиска в общей строке состояния: «ищу текст 3 из 12…».
 fn search_progress(current: usize, total: usize) -> ProcessStatus {
     ProcessStatus {
-        label: t(SEARCH_PROCESS_LABEL).to_string(),
+        label: t(SEARCH_PROCESS_KEY).to_string(),
         current,
         total,
     }
@@ -1934,18 +1947,18 @@ fn search_progress(current: usize, total: usize) -> ProcessStatus {
 /// Итог пакетного поиска для строки состояния и шапки списка.
 fn search_summary(found: usize, not_found: usize, failed: usize, written: usize) -> String {
     let mut text = metamus_i18n::fill(
-        t("текст найден: {found}, не найден: {not_found}"),
+        t("ui.lyrics.lyrics-found-found-not-found-not"),
         &[("found", &(found)), ("not_found", &(not_found))],
     );
     if written > 0 {
         text.push_str(&metamus_i18n::fill(
-            t(" · записано: {written}"),
+            t("ui.lyrics.written-written"),
             &[("written", &(written))],
         ));
     }
     if failed > 0 {
         text.push_str(&metamus_i18n::fill(
-            t(" · ошибок: {failed}"),
+            t("ui.lyrics.errors-failed"),
             &[("failed", &(failed))],
         ));
     }
@@ -1956,12 +1969,12 @@ fn search_summary(found: usize, not_found: usize, failed: usize, written: usize)
 fn single_summary(found: &FoundLyrics, written: bool) -> String {
     if written {
         metamus_i18n::fill(
-            t("текст найден и записан · {}"),
+            t("ui.lyrics.lyrics-found-and-written"),
             &[("0", &(format_note(found)))],
         )
     } else {
         metamus_i18n::fill(
-            t("текст найден, но не записан · {}"),
+            t("ui.lyrics.lyrics-found-but-not-written"),
             &[("0", &(format_note(found)))],
         )
     }
@@ -1970,7 +1983,7 @@ fn single_summary(found: &FoundLyrics, written: bool) -> String {
 /// Lyrics.ovh отвечает 404/`{"error": ...}` на отсутствие текста; это не
 /// сетевая ошибка, а нормальный «не найдено».
 fn is_not_found(error: &str) -> bool {
-    error.contains(t("текст не найден"))
+    error.contains(t("common.no-lyrics-found"))
 }
 
 /// Подпись найденного текста: сервис, трек, исполнитель и альбом.
@@ -1991,7 +2004,7 @@ fn format_note(found: &FoundLyrics) -> String {
         ),
         LyricsSource::LyricsOvh => format!("Lyrics.ovh · {} — {}", hit.track, hit.artist),
         LyricsSource::All => metamus_i18n::fill(
-            t("Все источники · {} — {}"),
+            t("ui.lyrics.all-sources"),
             &[("0", &(hit.track)), ("1", &(hit.artist))],
         ),
     }
@@ -2000,30 +2013,26 @@ fn format_note(found: &FoundLyrics) -> String {
 /// Где искать, словами для пустого состояния и подсказки кнопки.
 fn source_in_phrase(source: LyricsSource) -> &'static str {
     match source {
-        LyricsSource::Lrclib => t("в LRCLIB"),
-        LyricsSource::LyricsOvh => t("в Lyrics.ovh"),
-        LyricsSource::All => t("в LRCLIB и Lyrics.ovh"),
+        LyricsSource::Lrclib => t("ui.lyrics.in-lrclib"),
+        LyricsSource::LyricsOvh => t("ui.lyrics.in-lyrics-ovh"),
+        LyricsSource::All => t("ui.lyrics.in-lrclib-and-lyrics-ovh"),
     }
 }
 
 /// Подсказка, куда пойти, если выбранный сервис ничего не нашёл.
 fn source_hint(source: LyricsSource) -> &'static str {
     match source {
-        LyricsSource::Lrclib => {
-            t("В настройках можно выбрать «Все источники» или попробовать Lyrics.ovh.")
-        }
-        LyricsSource::LyricsOvh => {
-            t("В настройках можно выбрать «Все источники» или попробовать LRCLIB.")
-        }
-        LyricsSource::All => t("Проверьте название и исполнителя в тегах."),
+        LyricsSource::Lrclib => t("ui.lyrics.in-settings-you-can-choose-all"),
+        LyricsSource::LyricsOvh => t("ui.lyrics.in-settings-you-can-choose-all-2"),
+        LyricsSource::All => t("ui.lyrics.check-the-title-and-artist-in"),
     }
 }
 
 fn missing_detail(source: LyricsSource) -> String {
     match source {
-        LyricsSource::Lrclib => t("Текст не найден в LRCLIB.").to_string(),
-        LyricsSource::LyricsOvh => t("Текст не найден в Lyrics.ovh.").to_string(),
-        LyricsSource::All => t("Текст не найден ни в LRCLIB, ни в Lyrics.ovh.").to_string(),
+        LyricsSource::Lrclib => t("ui.lyrics.lyrics-not-found-in-lrclib").to_string(),
+        LyricsSource::LyricsOvh => t("ui.lyrics.lyrics-not-found-in-lyrics-ovh").to_string(),
+        LyricsSource::All => t("ui.lyrics.lyrics-not-found-in-lrclib-or").to_string(),
     }
 }
 
@@ -2120,42 +2129,42 @@ mod tests {
     #[test]
     fn search_progress_text_has_counter_or_not() {
         let batch = search_progress(3, 12);
-        assert_eq!(batch.label, "ищу текст");
+        assert_eq!(batch.label, "searching lyrics");
         assert_eq!((batch.current, batch.total), (3, 12));
-        assert_eq!(batch.status_text(), "ищу текст 3 из 12…");
+        assert_eq!(batch.status_text(), "searching lyrics 3 of 12…");
 
         let single = search_progress(0, 0);
-        assert_eq!(single.status_text(), "ищу текст…");
+        assert_eq!(single.status_text(), "searching lyrics…");
     }
 
     #[test]
     fn finished_search_reports_found_and_missing() {
         assert_eq!(
             search_summary(9, 2, 1, 8),
-            "текст найден: 9, не найден: 2 · записано: 8 · ошибок: 1"
+            "lyrics found: 9, not found: 2 · written: 8 · errors: 1"
         );
-        assert_eq!(search_summary(0, 2, 0, 0), "текст найден: 0, не найден: 2");
+        assert_eq!(search_summary(0, 2, 0, 0), "lyrics found: 0, not found: 2");
 
         let single = found(vec![hit()]);
-        assert!(single_summary(&single, true).starts_with("текст найден и записан · "));
-        assert!(single_summary(&single, false).starts_with("текст найден, но не записан · "));
+        assert!(single_summary(&single, true).starts_with("lyrics found and written · "));
+        assert!(single_summary(&single, false).starts_with("lyrics found but not written · "));
     }
 
     #[test]
     fn source_hint_points_to_the_other_source() {
         let lrclib = source_hint(LyricsSource::Lrclib);
-        assert!(lrclib.contains("Все источники"));
+        assert!(lrclib.contains("All Sources"));
         assert!(lrclib.contains("Lyrics.ovh"));
 
         let ovh = source_hint(LyricsSource::LyricsOvh);
-        assert!(ovh.contains("Все источники"));
+        assert!(ovh.contains("All Sources"));
         assert!(ovh.contains("LRCLIB"));
     }
 
     #[test]
     fn all_sources_failure_mentions_both_services() {
         let message = missing_detail(LyricsSource::All);
-        assert!(message.starts_with("Текст не найден"));
+        assert!(message.starts_with("Lyrics not found"));
         assert!(message.contains("LRCLIB"));
         assert!(message.contains("Lyrics.ovh"));
     }
@@ -2198,7 +2207,7 @@ mod tests {
         let searching = panel_actions(false, true, false);
         assert!(!searching.edit_enabled);
         assert!(!searching.search_enabled);
-        assert_eq!(searching.search_label, "Ищу…");
+        assert_eq!(searching.search_label, "Searching…");
     }
 
     #[test]
@@ -2247,7 +2256,7 @@ mod tests {
 
     #[test]
     fn ovh_not_found_is_not_a_transport_error() {
-        assert!(is_not_found("Lyrics.ovh: текст не найден"));
+        assert!(is_not_found("Lyrics.ovh: no lyrics found"));
         assert!(!is_not_found("LRCLIB: timeout"));
     }
 
@@ -2258,7 +2267,7 @@ mod tests {
             source: LyricsSource::Lrclib,
             finished: false,
         };
-        assert_eq!(batch.summary(), "Ищу текст…");
+        assert_eq!(batch.summary(), "Searching for lyrics…");
 
         batch.finished = true;
         batch.entries[0].outcome = BatchOutcome::NotFound {
@@ -2267,14 +2276,14 @@ mod tests {
         batch.entries[1].outcome = BatchOutcome::NotFound {
             detail: missing_detail(LyricsSource::Lrclib),
         };
-        assert_eq!(batch.summary(), "текст найден: 0, не найден: 2");
-        assert_eq!(batch.header_summary(), "Текст найден: 0, не найден: 2");
+        assert_eq!(batch.summary(), "lyrics found: 0, not found: 2");
+        assert_eq!(batch.header_summary(), "Lyrics found: 0, not found: 2");
 
         batch.entries[0].outcome = BatchOutcome::Found(found(vec![hit()]));
         batch.entries[0].written = Some(Ok("записано 1, пропущено 0".to_string()));
         assert_eq!(
             batch.summary(),
-            "текст найден: 1, не найден: 1 · записано: 1"
+            "lyrics found: 1, not found: 1 · written: 1"
         );
     }
 

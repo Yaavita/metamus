@@ -35,17 +35,17 @@ impl SortKey {
     pub fn label(self) -> &'static str {
         match self {
             Self::Number => "№",
-            Self::File => t("Файл"),
-            Self::Artist => t("Артист"),
-            Self::Title => t("Название"),
-            Self::Album => t("Альбом"),
-            Self::Year => t("Год"),
-            Self::TrackNumber => t("Трек"),
-            Self::Genre => t("Жанр"),
-            Self::Duration => t("Длит."),
-            Self::Format => t("Формат"),
-            Self::Bitrate => t("Битрейт"),
-            Self::Size => t("Размер"),
+            Self::File => t("common.file"),
+            Self::Artist => t("ui.model.artist"),
+            Self::Title => t("common.title"),
+            Self::Album => t("common.album"),
+            Self::Year => t("common.year"),
+            Self::TrackNumber => t("common.track-2"),
+            Self::Genre => t("common.genre"),
+            Self::Duration => t("ui.model.length"),
+            Self::Format => t("common.format"),
+            Self::Bitrate => t("common.bitrate"),
+            Self::Size => t("common.size"),
         }
     }
 }
@@ -149,19 +149,19 @@ impl UndoReport {
     /// Короткая строка для уведомления и статуса.
     pub fn summary(&self) -> String {
         let mut text = match self.actions.len() {
-            0 => t("нечего отменять").to_string(),
-            1 => metamus_i18n::fill(t("отменено: {}"), &[("0", &(self.actions[0]))]),
-            count => metamus_i18n::fill(t("отменено действий: {count}"), &[("count", &(count))]),
+            0 => t("ui.model.nothing-to-undo").to_string(),
+            1 => metamus_i18n::fill(t("ui.model.undone"), &[("0", &(self.actions[0]))]),
+            count => metamus_i18n::fill(t("ui.model.actions-undone-count"), &[("count", &(count))]),
         };
         if self.restored > 0 {
             text.push_str(&metamus_i18n::fill(
-                t(" · восстановлено: {}"),
+                t("ui.model.restored"),
                 &[("0", &(self.restored))],
             ));
         }
         if !self.errors.is_empty() {
             text.push_str(&metamus_i18n::fill(
-                t(" · ошибок: {}"),
+                t("ui.model.errors"),
                 &[("0", &(self.errors.len()))],
             ));
         }
@@ -185,7 +185,7 @@ impl ProcessStatus {
             format!("{}…", self.label)
         } else {
             metamus_i18n::fill(
-                t("{} {} из {}…"),
+                t("ui.model.0-1-of-2"),
                 &[
                     ("0", &(self.label)),
                     ("1", &(self.current)),
@@ -259,7 +259,7 @@ impl Library {
             if result.tracks.is_empty() && result.errors.is_empty() {
                 result.errors.push(ScanError {
                     path: first_path,
-                    message: t("аудиофайлы не найдены").to_string(),
+                    message: t("ui.model.no-audio-files-found").to_string(),
                 });
             }
             this.update(cx, |model, cx| {
@@ -326,16 +326,13 @@ impl Library {
     /// её обрежет [`Self::finish_undo`], когда запись уже вернула старые теги.
     pub fn prepare_undo(&mut self, index: usize, only_last: bool) -> Result<UndoPlan, String> {
         if self.writing {
-            return Err(t("идёт запись — дождитесь её окончания").to_string());
+            return Err(t("ui.model.a-write-is-in-progress-wait").to_string());
         }
         if index >= self.history.len() {
-            return Err(t("действие не найдено").to_string());
+            return Err(t("ui.model.action-not-found").to_string());
         }
         if only_last && index + 1 != self.history.len() {
-            return Err(t(
-                "отменить можно только последнее действие; для старых шагов — откат до выбранного",
-            )
-            .to_string());
+            return Err(t("ui.model.only-the-last-action-can-be").to_string());
         }
 
         let entries = self.history[index..]
@@ -344,7 +341,7 @@ impl Library {
             .map(|entry| (entry.label.clone(), entry.action.clone()))
             .collect();
         self.writing = true;
-        self.write_status = Some(t("отменяю…").to_string());
+        self.write_status = Some(t("ui.model.undoing").to_string());
         Ok(UndoPlan { index, entries })
     }
 
@@ -436,7 +433,7 @@ impl Library {
 
     /// Записать обложки и сохранить итог пачки в истории.
     pub fn record_cover_write_with_detail(&mut self, undo: CoverUndo, detail: Option<String>) {
-        let label = metamus_i18n::fill(t("Обложка · {} шт."), &[("0", &(undo.items.len()))]);
+        let label = metamus_i18n::fill(t("ui.model.cover"), &[("0", &(undo.items.len()))]);
         self.push_history_entry(HistoryAction::Cover(undo), label, detail);
     }
 
@@ -446,7 +443,7 @@ impl Library {
         if items.is_empty() {
             return;
         }
-        let label = metamus_i18n::fill(t("Переименование · {} шт."), &[("0", &(items.len()))]);
+        let label = metamus_i18n::fill(t("ui.model.rename"), &[("0", &(items.len()))]);
         self.push_history_entry(HistoryAction::Rename(items), label, None);
     }
 
@@ -702,7 +699,7 @@ impl Library {
 /// Подпись записи: сколько файлов и какие поля затронуты.
 fn write_label(items: &[UndoItem]) -> String {
     if items.is_empty() {
-        return t("Теги · 0 шт.").to_string();
+        return t("ui.model.tags-0").to_string();
     }
     let mut fields: Vec<&str> = items.iter().map(|item| item.field.label()).collect();
     fields.sort_unstable();
@@ -715,12 +712,12 @@ fn write_label(items: &[UndoItem]) -> String {
         .join(", ");
     if fields.len() > 3 {
         metamus_i18n::fill(
-            t("Теги · {} шт. · {shown}, …"),
+            t("ui.model.tags-shown"),
             &[("0", &(items.len())), ("shown", &(shown))],
         )
     } else {
         metamus_i18n::fill(
-            t("Теги · {} шт. · {shown}"),
+            t("ui.model.tags-shown-2"),
             &[("0", &(items.len())), ("shown", &(shown))],
         )
     }
@@ -821,10 +818,10 @@ mod tests {
 
         assert_eq!(library.history_len(), HISTORY_LIMIT);
         // Первые пять записей вытеснены, порядок оставшихся сохранён.
-        assert_eq!(library.history()[0].label(), "Теги · 1 шт. · Исполнитель");
+        assert_eq!(library.history()[0].label(), "Tags · 1 · Artist");
         assert_eq!(
             library.history()[HISTORY_LIMIT - 1].label(),
-            "Теги · 1 шт. · Название"
+            "Tags · 1 · Title"
         );
     }
 
@@ -879,7 +876,7 @@ mod tests {
                 .iter()
                 .map(|(label, _)| label.as_str())
                 .collect::<Vec<_>>(),
-            vec!["Теги · 0 шт.", "Обложка · 0 шт."]
+            vec!["Tags · 0", "Cover · 0"]
         );
         // Пока фоновый откат не вернулся, история цела и запись заблокирована.
         assert_eq!(library.history_len(), 3);

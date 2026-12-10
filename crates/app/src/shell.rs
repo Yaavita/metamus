@@ -169,7 +169,7 @@ impl Shell {
     /// «Отменить последнее действие» из меню: индекс берём на момент клика.
     pub fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.model.read(cx).history_len().checked_sub(1) else {
-            window.push_notification(t("История пуста"), cx);
+            window.push_notification(t("ui.shell.history-is-empty"), cx);
             return;
         };
         self.undo_history(index, window, cx);
@@ -234,7 +234,10 @@ impl Shell {
                 lines.push(format!("{} — {}", error.path.display(), error.message));
             }
             if errors > 6 {
-                lines.push(metamus_i18n::fill(t("…и ещё {}"), &[("0", &(errors - 6))]));
+                lines.push(metamus_i18n::fill(
+                    t("common.and-more"),
+                    &[("0", &(errors - 6))],
+                ));
             }
             Some(lines.join("\n"))
         } else {
@@ -242,12 +245,12 @@ impl Shell {
         };
 
         let left = if loading {
-            t("Читаю файлы…").to_string()
+            t("common.reading-files").to_string()
         } else if total == 0 {
-            t("нет файлов").to_string()
+            t("ui.shell.no-files").to_string()
         } else {
             metamus_i18n::fill(
-                t("{count} из {total} выбрано"),
+                t("ui.shell.count-of-total-selected"),
                 &[("count", &(count)), ("total", &(total))],
             )
         };
@@ -329,7 +332,7 @@ impl Shell {
                             cx.notify();
                         }))
                         .child(metamus_i18n::fill(
-                            t("⚠ не прочитано: {errors}"),
+                            t("ui.shell.unreadable-errors"),
                             &[("errors", &(errors))],
                         )),
                 )
@@ -367,16 +370,10 @@ fn clip_status_text(label: &str, max: usize) -> String {
 
 /// «1 трек», «2 трека», «5 треков».
 fn tracks_word(count: usize) -> &'static str {
-    let last_two = count % 100;
-    let last = count % 10;
-    if (11..=14).contains(&last_two) {
-        t("треков")
-    } else if last == 1 {
-        t("трек")
-    } else if (2..=4).contains(&last) {
-        t("трека")
-    } else {
-        t("треков")
+    match metamus_i18n::plural_index(count) {
+        0 => t("common.track"),
+        1 => t("common.tracks-2"),
+        _ => t("common.tracks"),
     }
 }
 
@@ -412,7 +409,7 @@ impl Render for Shell {
             }
         }
         let context = if total == 0 {
-            t("нет списка").to_string()
+            t("ui.shell.no-list").to_string()
         } else {
             let shown = formats.into_iter().take(3).collect::<Vec<_>>().join(", ");
             format!("{total} {} · {shown}", tracks_word(total))
@@ -512,7 +509,7 @@ impl Render for Shell {
                                     div()
                                         .text_size(px(11.))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(t("Не прочитано")),
+                                        .child(t("ui.shell.unreadable")),
                                 )
                                 .child(close_button(
                                     "errors-close",

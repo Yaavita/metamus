@@ -27,7 +27,7 @@ pub struct LyricsHit {
 pub fn search(track: &str, artist: &str, expected_secs: u32) -> Result<Vec<LyricsHit>, String> {
     let track = track.trim();
     if track.is_empty() {
-        return Err(t("у трека нет названия — искать нечего").to_string());
+        return Err(t("core.lyrics.the-track-has-no-title-nothing").to_string());
     }
     let url = format!(
         "{SEARCH_URL}?track_name={}&artist_name={}",
@@ -52,7 +52,7 @@ pub fn parse(body: &str, expected_secs: u32) -> Result<Vec<LyricsHit>, String> {
     let value: Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
     let items = value
         .as_array()
-        .ok_or_else(|| t("неожиданный ответ LRCLIB").to_string())?;
+        .ok_or_else(|| t("core.lyrics.unexpected-lrclib-response").to_string())?;
 
     let mut hits: Vec<LyricsHit> = items
         .iter()
@@ -105,10 +105,10 @@ pub fn search_ovh(track: &str, artist: &str) -> Result<LyricsHit, String> {
     let track = track.trim();
     let artist = artist.trim();
     if track.is_empty() {
-        return Err(t("у трека нет названия — искать нечего").to_string());
+        return Err(t("core.lyrics.the-track-has-no-title-nothing").to_string());
     }
     if artist.is_empty() {
-        return Err(t("Lyrics.ovh ищет по паре исполнитель/название").to_string());
+        return Err(t("core.lyrics.lyrics-ovh-searches-by-artist-title").to_string());
     }
 
     let url = format!("{OVH_URL}/{}/{}", encode(artist), encode(track));
@@ -123,7 +123,7 @@ pub fn search_ovh(track: &str, artist: &str) -> Result<LyricsHit, String> {
         Err(ureq::Error::Status(_, response)) => {
             let body = response.into_string().unwrap_or_default();
             if body.trim().is_empty() {
-                return Err(t("Lyrics.ovh: текст не найден").to_string());
+                return Err(t("core.lyrics.lyrics-ovh-no-lyrics-found").to_string());
             }
             return parse_ovh(&body, track, artist);
         }
@@ -142,7 +142,7 @@ pub fn parse_ovh(body: &str, track: &str, artist: &str) -> Result<LyricsHit, Str
         serde_json::from_str(body).map_err(|error| format!("Lyrics.ovh: {error}"))?;
     if let Some(error) = value.get("error").and_then(Value::as_str) {
         let message = if error.eq_ignore_ascii_case("No lyrics found") {
-            t("текст не найден")
+            t("common.no-lyrics-found")
         } else {
             error
         };
@@ -157,7 +157,7 @@ pub fn parse_ovh(body: &str, track: &str, artist: &str) -> Result<LyricsHit, Str
         .replace('\r', "\n");
     let lyrics = lyrics.trim();
     if lyrics.is_empty() {
-        return Err(t("Lyrics.ovh: текст не найден").to_string());
+        return Err(t("core.lyrics.lyrics-ovh-no-lyrics-found").to_string());
     }
 
     Ok(LyricsHit {
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn ovh_error_is_an_error() {
         let error = parse_ovh(r#"{"error":"No lyrics found"}"#, "Песня", "Группа").unwrap_err();
-        assert!(error.contains("текст не найден"));
+        assert!(error.contains("no lyrics found"));
     }
 
     #[test]

@@ -100,7 +100,7 @@ impl Cover {
     /// Подпись размера для панели.
     pub fn size_label(&self) -> String {
         if self.width == 0 || self.height == 0 {
-            t("размер неизвестен").to_string()
+            t("common.unknown-size").to_string()
         } else {
             format!("{} × {} px", self.width, self.height)
         }
@@ -117,7 +117,7 @@ impl Cover {
 
         let image = image::load_from_memory(&self.data).map_err(|error| {
             metamus_i18n::fill(
-                t("не удалось прочитать обложку: {error}"),
+                t("core.cover.could-not-read-cover-error"),
                 &[("error", &(error))],
             )
         })?;
@@ -222,7 +222,7 @@ pub fn transform_cover(cover: &Cover, options: &CoverOptions) -> Result<Option<C
     };
     let image = image::load_from_memory(&cover.data).map_err(|error| {
         metamus_i18n::fill(
-            t("не удалось прочитать обложку: {error}"),
+            t("core.cover.could-not-read-cover-error"),
             &[("error", &(error))],
         )
     })?;
@@ -295,7 +295,7 @@ pub fn adjust_cover(path: &Path, options: &CoverOptions) -> Result<Option<CoverC
 pub fn cover_from_file(path: &Path) -> Result<Cover, String> {
     let data = std::fs::read(path).map_err(|error| {
         metamus_i18n::fill(
-            t("не удалось прочитать файл: {error}"),
+            t("core.cover.could-not-read-file-error"),
             &[("error", &(error))],
         )
     })?;
@@ -306,11 +306,11 @@ pub fn cover_from_file(path: &Path) -> Result<Cover, String> {
 pub fn cover_from_bytes(data: Vec<u8>) -> Result<Cover, String> {
     let format = image::guess_format(&data).map_err(|error| error.to_string())?;
     let Some(format) = CoverFormat::from_image(format) else {
-        return Err(t("поддерживаются JPEG, PNG и WebP").to_string());
+        return Err(t("core.cover.jpeg-png-and-webp-are-supported").to_string());
     };
     let image = image::load_from_memory(&data).map_err(|error| {
         metamus_i18n::fill(
-            t("не удалось декодировать изображение: {error}"),
+            t("core.cover.could-not-decode-image-error"),
             &[("error", &(error))],
         )
     })?;

@@ -60,12 +60,12 @@ impl BatchReport {
     /// Короткая строка для статус-бара и подписи в истории.
     pub fn status(&self) -> String {
         let mut text = metamus_i18n::fill(
-            t("записано {}, пропущено {}"),
+            t("ui.write.written-skipped"),
             &[("0", &(self.written)), ("1", &(self.skipped))],
         );
         if !self.failures.is_empty() {
             text.push_str(&metamus_i18n::fill(
-                t(", не удалось {}: {}"),
+                t("ui.write.failed"),
                 &[
                     ("0", &(self.failures.len())),
                     ("1", &(self.failed_tracks(3))),
@@ -85,7 +85,10 @@ impl BatchReport {
         if names.len() > limit {
             let rest = names.len() - limit;
             names.truncate(limit);
-            names.push(metamus_i18n::fill(t("…и ещё {rest}"), &[("rest", &(rest))]));
+            names.push(metamus_i18n::fill(
+                t("ui.write.and-rest-more"),
+                &[("rest", &(rest))],
+            ));
         }
         names.join(", ")
     }
@@ -151,7 +154,7 @@ pub fn write_tag_value(
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                metamus_i18n::fill(t("не записано: {error}"), &[("error", &(error))]),
+                metamus_i18n::fill(t("ui.write.not-written-error"), &[("error", &(error))]),
             )),
         }
     }
@@ -235,7 +238,7 @@ pub fn apply_cover(targets: &[(TrackId, PathBuf)], cover: &Cover) -> CoverOutcom
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                metamus_i18n::fill(t("не записано: {error}"), &[("error", &(error))]),
+                metamus_i18n::fill(t("ui.write.not-written-error"), &[("error", &(error))]),
             )),
         }
     }
@@ -262,7 +265,7 @@ pub fn remove_covers(targets: &[(TrackId, PathBuf)]) -> CoverOutcome {
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                metamus_i18n::fill(t("не изменено: {error}"), &[("error", &(error))]),
+                metamus_i18n::fill(t("ui.write.not-changed-error"), &[("error", &(error))]),
             )),
         }
     }
@@ -285,7 +288,7 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
                 outcome.report.failures.push(WriteFailure::new(
                     *track,
                     path,
-                    metamus_i18n::fill(t("не прочитано: {error}"), &[("error", &(error))]),
+                    metamus_i18n::fill(t("ui.write.not-read-error"), &[("error", &(error))]),
                 ));
                 continue;
             }
@@ -300,7 +303,7 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
                 outcome.report.failures.push(WriteFailure::new(
                     *track,
                     path,
-                    metamus_i18n::fill(t("не обработано: {error}"), &[("error", &(error))]),
+                    metamus_i18n::fill(t("ui.write.not-processed-error"), &[("error", &(error))]),
                 ));
                 continue;
             }
@@ -318,7 +321,7 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                metamus_i18n::fill(t("не записано: {error}"), &[("error", &(error))]),
+                metamus_i18n::fill(t("ui.write.not-written-error"), &[("error", &(error))]),
             )),
         }
     }
@@ -396,7 +399,7 @@ fn push_updated(
             track,
             path,
             metamus_i18n::fill(
-                t("записано, но не перечитано: {error}"),
+                t("ui.write.written-but-not-re-read-error"),
                 &[("error", &(error))],
             ),
         )),
@@ -427,7 +430,7 @@ mod tests {
         assert_eq!(report.failed(), 2);
         assert_eq!(
             report.status(),
-            "записано 2, пропущено 1, не удалось 2: a.flac, b.mp3"
+            "written 2, skipped 1, failed 2: a.flac, b.mp3"
         );
     }
 
@@ -438,7 +441,7 @@ mod tests {
             skipped: 0,
             failures: Vec::new(),
         };
-        assert_eq!(report.status(), "записано 3, пропущено 0");
+        assert_eq!(report.status(), "written 3, skipped 0");
         assert_eq!(report.failed_tracks(3), "");
     }
 
@@ -641,6 +644,6 @@ mod tests {
                 failure(4, "/tmp/d.flac"),
             ],
         };
-        assert_eq!(report.failed_tracks(2), "a.flac, b.flac, …и ещё 2");
+        assert_eq!(report.failed_tracks(2), "a.flac, b.flac, …and 2 more");
     }
 }
