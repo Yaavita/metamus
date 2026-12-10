@@ -476,13 +476,6 @@ pub fn language() -> Lang {
     current_settings().language
 }
 
-/// Сменить язык и сразу сохранить его в settings.conf.
-pub fn set_language(lang: Lang) -> Result<(), String> {
-    let mut settings = current_settings();
-    settings.language = lang;
-    store(settings)
-}
-
 fn store(settings: Settings) -> Result<(), String> {
     settings.save()?;
     *shared()
@@ -825,6 +818,19 @@ impl SettingsWindow {
         self.persist(next, cx);
     }
 
+    fn set_language(&mut self, language: Lang, cx: &mut Context<Self>) {
+        if self.settings.language == language {
+            return;
+        }
+        let next = Settings {
+            language,
+            ..self.settings
+        };
+        self.persist(next, cx);
+        // Меню и остальные окна перерисовываются сразу, без перезапуска.
+        crate::apply_language(cx, language);
+    }
+
     fn set_date_format(&mut self, date_format: DateFormat, cx: &mut Context<Self>) {
         if self.settings.date_format == date_format {
             return;
@@ -1036,6 +1042,17 @@ impl SettingsWindow {
     }
 
     fn general_content(&self, cx: &mut Context<Self>, theme: &Theme) -> AnyElement {
+        let mut languages = h_flex().gap_1().items_center();
+        for language in Lang::ALL {
+            languages = languages.child(chip(
+                ElementId::Name(format!("settings-language-{}", language.key()).into()),
+                language.label(),
+                self.settings.language == language,
+                cx.listener(move |this, _, _, cx| this.set_language(language, cx)),
+                cx,
+            ));
+        }
+
         let mut sides = h_flex().gap_1().items_center();
         for on_right in [false, true] {
             sides = sides.child(chip(
@@ -1065,6 +1082,12 @@ impl SettingsWindow {
         v_flex()
             .w_full()
             .gap(px(8.))
+            .child(settings_row(
+                t("common.language"),
+                Some(t("ui.settings.language-hint")),
+                languages,
+                theme,
+            ))
             .child(settings_row(
                 t("ui.settings.list"),
                 Some(t("ui.settings.which-side-of-the-window-the")),

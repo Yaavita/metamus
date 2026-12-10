@@ -18,7 +18,6 @@ mod theme;
 use gpui::prelude::*;
 use gpui::{px, size, App, Application, Bounds, WeakEntity, WindowBounds, WindowOptions};
 use gpui_component::{Root, Theme, ThemeMode, TitleBar};
-use metamus_i18n::t;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -52,6 +51,22 @@ fn with_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App) + 'stat
         });
     }
 }
+/// Применить язык на месте: пересобрать меню, обновить заголовки и
+/// перерисовать окна. Сохранение настройки делает вызывающий.
+pub fn apply_language(cx: &mut App, lang: metamus_i18n::Lang) {
+    metamus_i18n::set_lang(lang);
+    // Меню может быть занято обработкой события: меняем его и окна после.
+    cx.defer(move |cx| {
+        if let Some(shell) = shell_entity(cx) {
+            shell.update(cx, |shell, cx| shell.rebuild_menus(cx));
+        } else {
+            cx.set_menus(menus::build(&[]));
+        }
+        crate::settings::refresh_window_title(cx);
+        cx.refresh_windows();
+    });
+}
+
 fn register_menu_actions(cx: &mut App) {
     use crate::actions::*;
     cx.on_action(|_: &ShowMeta, cx| {
@@ -142,31 +157,6 @@ fn register_menu_actions(cx: &mut App) {
                         .update(cx, |files, cx| files.open_import(window, cx))
                 });
             }
-        });
-    });
-    cx.on_action(|action: &SetLanguage, cx| {
-        let lang = action.lang;
-        if let Err(error) = crate::settings::set_language(lang) {
-            eprintln!(
-                "{}",
-                metamus_i18n::fill(
-                    t("ui.app.could-not-save-language-error"),
-                    &[("error", &(error))]
-                )
-            );
-        }
-        metamus_i18n::set_lang(lang);
-        // Меню занято обработкой события: меняем его и перерисовываем окна
-        // после неё. Строки берутся через t() в момент отрисовки, поэтому
-        // перезапуск не нужен.
-        cx.defer(move |cx| {
-            if let Some(shell) = shell_entity(cx) {
-                shell.update(cx, |shell, cx| shell.rebuild_menus(cx));
-            } else {
-                cx.set_menus(crate::menus::build(&[]));
-            }
-            crate::settings::refresh_window_title(cx);
-            cx.refresh_windows();
         });
     });
     cx.on_action(|_: &OpenSettings, cx| {

@@ -124,6 +124,7 @@ pub(crate) fn translate(lang: Lang, key: &'static str) -> &'static str {
         "ui.settings.token-removed-from-keychain" => &[(Lang::En, "Token removed from Keychain"), (Lang::Ru, "Токен удалён из Keychain")],
         "ui.settings.right" => &[(Lang::En, "Right"), (Lang::Ru, "Справа")],
         "ui.settings.left" => &[(Lang::En, "Left"), (Lang::Ru, "Слева")],
+        "ui.settings.language-hint" => &[(Lang::En, "Interface language: menus, panels and messages."), (Lang::Ru, "Язык интерфейса: меню, панели и сообщения.")],
         "ui.settings.list" => &[(Lang::En, "List"), (Lang::Ru, "Список")],
         "ui.settings.which-side-of-the-window-the" => &[(Lang::En, "Which side of the window the track list is on; the module panel is on the other side."), (Lang::Ru, "С какой стороны окна список треков; панель модуля — с другой.")],
         "ui.settings.date-format" => &[(Lang::En, "Date Format"), (Lang::Ru, "Формат даты")],

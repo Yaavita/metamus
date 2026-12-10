@@ -76,7 +76,6 @@ pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
             name: "Metamus".into(),
             items: vec![
                 MenuItem::action(t("ui.menus.settings"), actions::OpenSettings),
-                language_menu(),
                 MenuItem::action(t("ui.menus.close-window"), actions::CloseWindow),
                 MenuItem::separator(),
                 MenuItem::action(t("ui.menus.quit-metamus"), actions::Quit),
@@ -116,26 +115,6 @@ pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
             ],
         },
     ]
-}
-
-/// Подменю «Язык»: оба языка всегда, текущий отмечен галочкой.
-fn language_menu() -> MenuItem {
-    let current = metamus_i18n::lang();
-    let items = metamus_i18n::Lang::ALL
-        .into_iter()
-        .map(|lang| {
-            let title = if lang == current {
-                format!("✓ {}", lang.label())
-            } else {
-                lang.label().to_string()
-            };
-            MenuItem::action(title, actions::SetLanguage { lang })
-        })
-        .collect();
-    MenuItem::submenu(Menu {
-        name: t("common.language").into(),
-        items,
-    })
 }
 
 /// Ручное «…» по символам: на кириллице стандартный truncate опасен.
