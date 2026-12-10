@@ -5,6 +5,7 @@
 //! видят одно и то же). Значения сохраняются сразу. Окно одно: повторный
 //! Cmd+, фокусирует его.
 
+use metamus_i18n::t;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -21,6 +22,7 @@ use metamus_core::{
     discogs_clear_token, discogs_has_token, discogs_set_token, set_id3v23 as apply_id3v23,
     set_remove_other_tags as apply_remove_other_tags, TagField,
 };
+use metamus_i18n::Lang;
 
 use crate::panels::{chip, info_icon, primary_button, secondary_button, section_heading};
 use crate::theme;
@@ -41,7 +43,10 @@ const FIELD_LIST_HEIGHT: Pixels = px(280.);
 const GROUP_LIST_WIDTH: Pixels = px(184.);
 const FIELD_ITEM_HEIGHT: Pixels = px(24.);
 
-const WINDOW_TITLE: &str = "Настройки Metamus";
+/// Заголовок окна настроек: переводится в момент открытия.
+fn window_title() -> &'static str {
+    t("ui.settings.metamus-settings")
+}
 
 /// Откуда панель «Текст» берёт текст песни.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +67,7 @@ impl LyricsSource {
         match self {
             Self::Lrclib => "LRCLIB",
             Self::LyricsOvh => "Lyrics.ovh",
-            Self::All => "Все источники",
+            Self::All => t("ui.settings.all-sources"),
         }
     }
 
@@ -145,9 +150,9 @@ impl DateFormat {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dmy => "дд.мм.гггг",
-            Self::Iso => "гггг-мм-дд",
-            Self::Mdy => "мм/дд/гггг",
+            Self::Dmy => t("ui.settings.dd-mm-yyyy"),
+            Self::Iso => t("ui.settings.yyyy-mm-dd"),
+            Self::Mdy => t("ui.settings.mm-dd-yyyy"),
         }
     }
 
@@ -256,6 +261,8 @@ pub struct Settings {
     pub close_discogs_after_apply: bool,
     /// Как показывать даты в «Мете» (в файл пишется ISO).
     pub date_format: DateFormat,
+    /// Язык интерфейса; меняется из меню «Metamus → Язык».
+    pub language: Lang,
 }
 
 impl Default for Settings {
@@ -268,6 +275,7 @@ impl Default for Settings {
             verify_after_conversion: true,
             close_discogs_after_apply: true,
             date_format: DateFormat::default(),
+            language: Lang::En,
         }
     }
 }
@@ -290,6 +298,7 @@ impl Settings {
                     settings.close_discogs_after_apply = is_true(value);
                 }
                 "date_format" => settings.date_format = DateFormat::from_key(value),
+                "language" => settings.language = Lang::from_key(value),
                 "hidden_tags" => {
                     for key in value
                         .split(',')
@@ -327,14 +336,15 @@ impl Settings {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "source={}\nlist_on_right={}\nhidden_tags={}\nconversion_threads={}\nverify_after_conversion={}\nclose_discogs_after_apply={}\ndate_format={}\n",
+            "source={}\nlist_on_right={}\nhidden_tags={}\nconversion_threads={}\nverify_after_conversion={}\nclose_discogs_after_apply={}\ndate_format={}\nlanguage={}\n",
             self.source.key(),
             if self.list_on_right { 1 } else { 0 },
             hidden,
             self.conversion_threads,
             if self.verify_after_conversion { 1 } else { 0 },
             if self.close_discogs_after_apply { 1 } else { 0 },
-            self.date_format.key()
+            self.date_format.key(),
+            self.language.key()
         )
     }
 
@@ -401,7 +411,7 @@ fn tags_path() -> Option<PathBuf> {
 
 fn write_config(path: Option<PathBuf>, text: String) -> Result<(), String> {
     let Some(path) = path else {
-        return Err("нет HOME".to_string());
+        return Err(t("ui.settings.no-home").to_string());
     };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -461,6 +471,11 @@ pub fn close_discogs_after_apply() -> bool {
     current_settings().close_discogs_after_apply
 }
 
+/// Язык интерфейса из настроек.
+pub fn language() -> Lang {
+    current_settings().language
+}
+
 fn store(settings: Settings) -> Result<(), String> {
     settings.save()?;
     *shared()
@@ -515,16 +530,16 @@ impl TagGroup {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Basic => "Основное",
-            Self::Numbers => "Номера",
-            Self::People => "Люди",
-            Self::Release => "Издание",
-            Self::Dates => "Даты",
-            Self::Originals => "Оригиналы",
-            Self::Sort => "Сортировка",
-            Self::Podcast => "Подкаст и радио",
-            Self::Service => "Служебное",
-            Self::Other => "Прочее",
+            Self::Basic => t("ui.settings.main"),
+            Self::Numbers => t("ui.settings.numbers"),
+            Self::People => t("ui.settings.people"),
+            Self::Release => t("ui.settings.release"),
+            Self::Dates => t("ui.settings.dates"),
+            Self::Originals => t("ui.settings.originals"),
+            Self::Sort => t("ui.settings.sorting"),
+            Self::Podcast => t("ui.settings.podcast-and-radio"),
+            Self::Service => t("ui.settings.technical"),
+            Self::Other => t("ui.settings.other"),
         }
     }
 
@@ -686,10 +701,10 @@ impl SettingsCategory {
 
     fn label(self) -> &'static str {
         match self {
-            Self::General => "Общие",
-            Self::Tags => "Теги",
-            Self::Text => "Текст",
-            Self::Conversion => "Конвертация",
+            Self::General => t("ui.settings.general"),
+            Self::Tags => t("common.tags-2"),
+            Self::Text => t("common.lyrics"),
+            Self::Conversion => t("ui.settings.conversion"),
             Self::Discogs => "Discogs",
         }
     }
@@ -727,7 +742,7 @@ impl SettingsWindow {
         let token_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder("Вставьте токен Discogs")
+                .placeholder(t("ui.settings.paste-your-discogs-token"))
         });
 
         Self {
@@ -749,7 +764,13 @@ impl SettingsWindow {
     fn persist(&mut self, next: Settings, cx: &mut Context<Self>) {
         if let Err(error) = store(next) {
             // Конфиг — внутренняя деталь: ошибку не показываем в окне.
-            eprintln!("настройки не сохранены: {error}");
+            eprintln!(
+                "{}",
+                metamus_i18n::fill(
+                    t("ui.settings.settings-not-saved-error"),
+                    &[("error", &(error))]
+                )
+            );
             cx.notify();
             return;
         }
@@ -761,7 +782,13 @@ impl SettingsWindow {
 
     fn persist_tags(&mut self, next: TagSettings, cx: &mut Context<Self>) {
         if let Err(error) = store_tag_settings(next) {
-            eprintln!("настройки тегов не сохранены: {error}");
+            eprintln!(
+                "{}",
+                metamus_i18n::fill(
+                    t("ui.settings.tag-settings-not-saved-error"),
+                    &[("error", &(error))],
+                )
+            );
             cx.notify();
             return;
         }
@@ -789,6 +816,19 @@ impl SettingsWindow {
             ..self.settings
         };
         self.persist(next, cx);
+    }
+
+    fn set_language(&mut self, language: Lang, cx: &mut Context<Self>) {
+        if self.settings.language == language {
+            return;
+        }
+        let next = Settings {
+            language,
+            ..self.settings
+        };
+        self.persist(next, cx);
+        // Меню и остальные окна перерисовываются сразу, без перезапуска.
+        crate::apply_language(cx, language);
     }
 
     fn set_date_format(&mut self, date_format: DateFormat, cx: &mut Context<Self>) {
@@ -922,7 +962,7 @@ impl SettingsWindow {
         match discogs_set_token(&value) {
             Ok(()) => {
                 self.token_present = true;
-                self.token_status = Some("Токен сохранён в Keychain".to_string());
+                self.token_status = Some(t("ui.settings.token-saved-to-keychain").to_string());
                 self.token_input.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                 });
@@ -937,7 +977,7 @@ impl SettingsWindow {
         match discogs_clear_token() {
             Ok(()) => {
                 self.token_present = false;
-                self.token_status = Some("Токен удалён из Keychain".to_string());
+                self.token_status = Some(t("ui.settings.token-removed-from-keychain").to_string());
                 self.token_input.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                 });
@@ -1002,14 +1042,25 @@ impl SettingsWindow {
     }
 
     fn general_content(&self, cx: &mut Context<Self>, theme: &Theme) -> AnyElement {
+        let mut languages = h_flex().gap_1().items_center();
+        for language in Lang::ALL {
+            languages = languages.child(chip(
+                ElementId::Name(format!("settings-language-{}", language.key()).into()),
+                language.label(),
+                self.settings.language == language,
+                cx.listener(move |this, _, _, cx| this.set_language(language, cx)),
+                cx,
+            ));
+        }
+
         let mut sides = h_flex().gap_1().items_center();
         for on_right in [false, true] {
             sides = sides.child(chip(
                 ElementId::named_usize("settings-list-side", if on_right { 1 } else { 0 }),
                 if on_right {
-                    "Справа"
+                    t("ui.settings.right")
                 } else {
-                    "Слева"
+                    t("ui.settings.left")
                 },
                 self.settings.list_on_right == on_right,
                 cx.listener(move |this, _, _, cx| this.set_list_on_right(on_right, cx)),
@@ -1032,14 +1083,20 @@ impl SettingsWindow {
             .w_full()
             .gap(px(8.))
             .child(settings_row(
-                "Список",
-                Some("С какой стороны окна список треков; панель модуля — с другой."),
+                t("common.language"),
+                Some(t("ui.settings.language-hint")),
+                languages,
+                theme,
+            ))
+            .child(settings_row(
+                t("ui.settings.list"),
+                Some(t("ui.settings.which-side-of-the-window-the")),
                 sides,
                 theme,
             ))
             .child(settings_row(
-                "Формат даты",
-                Some("Как показывать даты в «Мете». В файл всегда пишется ISO YYYY-MM-DD."),
+                t("ui.settings.date-format"),
+                Some(t("ui.settings.how-dates-appear-in-tags-files")),
                 dates,
                 theme,
             ))
@@ -1062,8 +1119,8 @@ impl SettingsWindow {
             .w_full()
             .gap(px(8.))
             .child(settings_row(
-                "Источник",
-                Some("«Все источники» ищут сначала в LRCLIB, затем в Lyrics.ovh и берут первый найденный. Оба API открытые, без ключей."),
+                t("ui.settings.source"),
+                Some(t("ui.settings.all-sources-searches-lrclib-first-then")),
                 sources,
                 theme,
             ))
@@ -1095,21 +1152,21 @@ impl SettingsWindow {
                 div()
                     .text_size(px(11.))
                     .text_color(theme.foreground)
-                    .child("Проверять после конвертации"),
+                    .child(t("ui.settings.verify-after-conversion")),
             );
 
         v_flex()
             .w_full()
             .gap(px(8.))
             .child(settings_row(
-                "Потоков",
-                Some("Сколько файлов кодировать одновременно. Apple-кодек однопоточный, поэтому время режут параллельные файлы; при 1 — по одному."),
+                t("ui.settings.threads"),
+                Some(t("ui.settings.how-many-files-encode-at-once")),
                 threads_row,
                 theme,
             ))
             .child(settings_row(
-                "Результат",
-                Some("Полный декод и сверка длительности с исходником: битый или обрезанный результат не публикуется. Каждый файл читается ещё раз."),
+                t("ui.settings.result"),
+                Some(t("ui.settings.full-decode-and-duration-check-against")),
                 verify_row,
                 theme,
             ))
@@ -1229,13 +1286,13 @@ impl SettingsWindow {
             .gap(px(16.))
             .child(settings_row(
                 "ID3v2",
-                Some("ID3v2.4 — современный стандарт. ID3v2.3 — для старых плееров и машин."),
+                Some(t("ui.settings.id3v2-4-is-the-modern-standard")),
                 modes,
                 theme,
             ))
             .child(settings_row(
-                "Удаление",
-                Some("При записи старых тегов ID3v1/APE удаляются, чтобы в файле не осталось двух версий."),
+                t("ui.settings.removal"),
+                Some(t("ui.settings.when-writing-old-id3v1-ape-tags")),
                 h_flex()
                     .id("settings-remove-other")
                     .items_center()
@@ -1249,7 +1306,7 @@ impl SettingsWindow {
                         div()
                             .text_size(px(11.))
                             .text_color(theme.foreground)
-                            .child("Удалять ID3v1/APE"),
+                            .child(t("ui.settings.remove-id3v1-ape")),
                     ),
                 theme,
             ))
@@ -1266,16 +1323,16 @@ impl SettingsWindow {
                                 h_flex()
                                     .items_center()
                                     .gap_1()
-                                    .child(section_heading("Поля в Мете", theme))
+                                    .child(section_heading(t("ui.settings.fields-in-tags"), theme))
                                     .child(info_icon(
                                         "settings-fields-info",
-                                        "Выберите группу слева и отметьте поля, которые показывать в панели «Мета». Клик по галочке группы включает или выключает все её поля. Остальные поля раскрываются кнопкой «Ещё»; из файлов они не удаляются.",
+                                        t("ui.settings.choose-a-group-on-the-left"),
                                         theme,
                                     )),
                             )
                             .child(secondary_button(
                                 "settings-tags-standard",
-                                "Сбросить к стандартному",
+                                t("ui.settings.reset-to-default"),
                                 true,
                                 cx.listener(|this, _, _, cx| this.reset_standard(cx)),
                                 cx,
@@ -1299,12 +1356,7 @@ impl SettingsWindow {
                                     .on_scroll_wheel(move |_, _, cx| cx.stop_propagation())
                                     .border_r_1()
                                     .border_color(theme.border)
-                                    .child(
-                                        v_flex()
-                                            .w_full()
-                                            .py_1()
-                                            .children(groups),
-                                    ),
+                                    .child(v_flex().w_full().py_1().children(groups)),
                             )
                             .child(
                                 div()
@@ -1327,12 +1379,7 @@ impl SettingsWindow {
                                     .overflow_y_scroll()
                                     .track_scroll(&self.field_scroll)
                                     .on_scroll_wheel(move |_, _, cx| cx.stop_propagation())
-                                    .child(
-                                        v_flex()
-                                            .w_full()
-                                            .py_1()
-                                            .children(fields),
-                                    ),
+                                    .child(v_flex().w_full().py_1().children(fields)),
                             )
                             .child(
                                 div()
@@ -1355,9 +1402,9 @@ impl SettingsWindow {
     /// контрол справа. Без секций и абзацев.
     fn discogs_content(&self, cx: &mut Context<Self>, theme: &Theme) -> AnyElement {
         let (status, color) = if self.token_present {
-            ("Токен есть", theme.green)
+            (t("ui.settings.token-present"), theme.green)
         } else {
-            ("Токена нет", theme.warning)
+            (t("ui.settings.no-token"), theme.warning)
         };
 
         let status_chip = h_flex()
@@ -1402,14 +1449,14 @@ impl SettingsWindow {
             )
             .child(primary_button(
                 "settings-discogs-save",
-                "Сохранить",
+                t("ui.settings.save"),
                 true,
                 cx.listener(|this, _, window, cx| this.save_token(window, cx)),
                 cx,
             ))
             .child(secondary_button(
                 "settings-discogs-clear",
-                "Удалить",
+                t("ui.settings.delete"),
                 self.token_present,
                 cx.listener(|this, _, window, cx| this.remove_token(window, cx)),
                 cx,
@@ -1418,10 +1465,15 @@ impl SettingsWindow {
         let mut column = v_flex()
             .w_full()
             .gap(px(8.))
-            .child(settings_row("Статус", None, status_chip, theme))
             .child(settings_row(
-                "Токен",
-                Some("Токен личного аккаунта Discogs лежит в macOS Keychain (сервис metamus-discogs) и не пишется в settings.conf или git. Без токена поиск работает анонимно, но лимит запросов ниже."),
+                t("ui.settings.status"),
+                None,
+                status_chip,
+                theme,
+            ))
+            .child(settings_row(
+                t("ui.settings.token"),
+                Some(t("ui.settings.your-personal-discogs-token-lives-in")),
                 input_and_buttons,
                 theme,
             ));
@@ -1452,12 +1504,12 @@ impl SettingsWindow {
                 div()
                     .text_size(px(11.))
                     .text_color(theme.foreground)
-                    .child("Закрывать окно Discogs после применения"),
+                    .child(t("ui.settings.close-discogs-window-after-applying")),
             );
 
         column = column.child(settings_row(
-            "После применения",
-            Some("Окно Discogs закрывается после «Применить выбранные теги» и «Поставить обложку». Выключите, чтобы применить подряд несколько релизов."),
+            t("ui.settings.after-applying"),
+            Some(t("ui.settings.the-discogs-window-closes-after-apply")),
             close_row,
             theme,
         ));
@@ -1478,7 +1530,7 @@ impl SettingsWindow {
             .border_color(theme.border)
             .child(secondary_button(
                 "settings-done",
-                "Готово",
+                t("ui.settings.done"),
                 true,
                 cx.listener(|_this, _, window, _cx| window.remove_window()),
                 cx,
@@ -1511,7 +1563,7 @@ impl Render for SettingsWindow {
                         div()
                             .text_size(px(12.))
                             .text_color(theme.foreground.opacity(0.82))
-                            .child(WINDOW_TITLE),
+                            .child(window_title()),
                     ),
                 ),
             )
@@ -1581,7 +1633,7 @@ pub fn open_window(cx: &mut App) {
 
     let bounds = Bounds::centered(None, size(px(WINDOW_WIDTH), px(WINDOW_HEIGHT)), cx);
     let mut titlebar = TitleBar::title_bar_options();
-    titlebar.title = Some(WINDOW_TITLE.into());
+    titlebar.title = Some(window_title().into());
 
     let opened = cx.open_window(
         WindowOptions {
@@ -1592,7 +1644,7 @@ pub fn open_window(cx: &mut App) {
             ..Default::default()
         },
         |window, cx| {
-            window.set_window_title(WINDOW_TITLE);
+            window.set_window_title(window_title());
             window.set_background_appearance(WindowBackgroundAppearance::Opaque);
             let view = cx.new(|cx| SettingsWindow::new(window, cx));
             let focus = view.read(cx).focus.clone();
@@ -1609,7 +1661,27 @@ pub fn open_window(cx: &mut App) {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             *slot = Some(handle.into());
         }
-        Err(error) => eprintln!("не удалось открыть настройки: {error}"),
+        Err(error) => eprintln!(
+            "{}",
+            metamus_i18n::fill(
+                t("ui.settings.could-not-open-settings-error"),
+                &[("error", &(error))]
+            )
+        ),
+    }
+}
+
+/// Переписать заголовок окна настроек после смены языка: содержимое
+/// перерисовывается само, а системный заголовок хранится в окне.
+pub fn refresh_window_title(cx: &mut App) {
+    let handle = {
+        let slot = SETTINGS_WINDOW
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot
+    };
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, _| window.set_window_title(window_title()));
     }
 }
 
@@ -1744,6 +1816,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn language_round_trips_and_defaults_to_english() {
+        assert_eq!(Settings::default().language, Lang::En);
+        assert_eq!(Settings::parse("").language, Lang::En);
+        let settings = Settings {
+            language: Lang::Ru,
+            ..Settings::default()
+        };
+        assert_eq!(Settings::parse(&settings.config_text()).language, Lang::Ru);
+    }
+
+    #[test]
     fn date_format_round_trips_and_defaults_to_dmy() {
         assert_eq!(DateFormat::default(), DateFormat::Dmy);
         let settings = Settings::parse("date_format=mdy\n");
@@ -1796,7 +1879,7 @@ mod tests {
         let text = Settings::default().config_text();
         assert_eq!(
             text,
-            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\n"
+            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
         );
         assert!(!text.contains("cover_"));
     }
@@ -1865,7 +1948,7 @@ mod tests {
         assert_eq!(settings.hidden_tags.count_ones(), 5);
         assert_eq!(
             settings.config_text(),
-            "source=all\nlist_on_right=0\nhidden_tags=title,mood,conductor,media_type,credits\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\n"
+            "source=all\nlist_on_right=0\nhidden_tags=title,mood,conductor,media_type,credits\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
         );
         assert_eq!(
             Settings::parse(&settings.config_text()).hidden_tags,
@@ -2007,7 +2090,7 @@ mod tests {
         assert_eq!(settings.hidden_tags, 0);
         assert_eq!(
             settings.config_text(),
-            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\n"
+            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
         );
     }
 
@@ -2044,7 +2127,7 @@ mod tests {
         let text = Settings::parse("discogs_token=SECRET123\ntoken=SECRET123\n").config_text();
         assert_eq!(
             text,
-            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\n"
+            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
         );
         assert!(!text.contains("SECRET123"), "{text}");
         assert!(!text.contains("token"), "{text}");

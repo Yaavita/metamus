@@ -51,6 +51,22 @@ fn with_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App) + 'stat
         });
     }
 }
+/// Применить язык на месте: пересобрать меню, обновить заголовки и
+/// перерисовать окна. Сохранение настройки делает вызывающий.
+pub fn apply_language(cx: &mut App, lang: metamus_i18n::Lang) {
+    metamus_i18n::set_lang(lang);
+    // Меню может быть занято обработкой события: меняем его и окна после.
+    cx.defer(move |cx| {
+        if let Some(shell) = shell_entity(cx) {
+            shell.update(cx, |shell, cx| shell.rebuild_menus(cx));
+        } else {
+            cx.set_menus(menus::build(&[]));
+        }
+        crate::settings::refresh_window_title(cx);
+        cx.refresh_windows();
+    });
+}
+
 fn register_menu_actions(cx: &mut App) {
     use crate::actions::*;
     cx.on_action(|_: &ShowMeta, cx| {
@@ -200,6 +216,8 @@ fn main() {
     Application::new()
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
+            // Язык нужен до первого окна: все подписи идут через t().
+            metamus_i18n::set_lang(crate::settings::language());
             // Тема и контролы gpui-component. Тёмная тема — требование продукта,
             // поэтому не полагаемся на системную.
             gpui_component::init(cx);
@@ -262,7 +280,7 @@ fn main() {
                         root
                     },
                 )
-                .expect("не удалось открыть окно Metamus");
+                .expect("ui.app.could-not-open-the-metamus-window");
             let _ = MAIN_WINDOW.set(main_window.into());
 
             cx.activate(true);

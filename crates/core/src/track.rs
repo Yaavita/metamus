@@ -4,6 +4,7 @@
 //! будет заполнять `lofty` из реальных файлов, поэтому тип заранее похож на
 //! то, что читается из тегов и из самого файла.
 
+use metamus_i18n::t;
 use std::fmt;
 
 use crate::{AudioFormat, TagField};
@@ -65,15 +66,15 @@ impl FileInfo {
             return "—".to_string();
         }
         let khz = self.sample_rate_hz as f64 / 1000.;
-        format!("{khz:.1} кГц").replace('.', ",")
+        format!("{khz:.1} {}", t("core.track.khz")).replace('.', metamus_i18n::decimal_separator())
     }
 
     /// Каналы словами — так понятнее, чем число.
     pub fn channels_label(&self) -> &'static str {
         match self.channels {
-            1 => "моно",
-            2 => "стерео",
-            _ => "многоканальный",
+            1 => t("core.track.mono"),
+            2 => t("core.track.stereo"),
+            _ => t("core.track.multichannel"),
         }
     }
 }
@@ -86,7 +87,7 @@ pub fn format_duration(seconds: u32) -> String {
 /// Размер в мебибайтах с запятой: `38,4 МБ`.
 pub fn format_size(bytes: u64) -> String {
     let mib = bytes as f64 / (1024. * 1024.);
-    format!("{mib:.1} МБ").replace('.', ",")
+    format!("{mib:.1} {}", t("common.mb")).replace('.', metamus_i18n::decimal_separator())
 }
 
 /// Трек: то, что показывает список и панели модулей.
@@ -279,14 +280,14 @@ mod tests {
     }
 
     #[test]
-    fn file_size_uses_megabytes_and_comma() {
-        assert_eq!(file(40_265_000, 44_100, 2).size_label(), "38,4 МБ");
+    fn file_size_uses_megabytes() {
+        assert_eq!(file(40_265_000, 44_100, 2).size_label(), "38.4 MB");
     }
 
     #[test]
-    fn sample_rate_uses_kilohertz_and_comma() {
-        assert_eq!(file(1, 44_100, 2).sample_rate_label(), "44,1 кГц");
-        assert_eq!(file(1, 48_000, 2).sample_rate_label(), "48,0 кГц");
+    fn sample_rate_uses_kilohertz() {
+        assert_eq!(file(1, 44_100, 2).sample_rate_label(), "44.1 kHz");
+        assert_eq!(file(1, 48_000, 2).sample_rate_label(), "48.0 kHz");
     }
 
     #[test]
@@ -297,14 +298,14 @@ mod tests {
     #[test]
     fn free_helpers_match_labels() {
         assert_eq!(format_duration(232), "3:52");
-        assert_eq!(format_size(40_265_000), "38,4 МБ");
+        assert_eq!(format_size(40_265_000), "38.4 MB");
     }
 
     #[test]
     fn channels_are_named() {
-        assert_eq!(file(1, 44_100, 1).channels_label(), "моно");
-        assert_eq!(file(1, 44_100, 2).channels_label(), "стерео");
-        assert_eq!(file(1, 44_100, 6).channels_label(), "многоканальный");
+        assert_eq!(file(1, 44_100, 1).channels_label(), "mono");
+        assert_eq!(file(1, 44_100, 2).channels_label(), "stereo");
+        assert_eq!(file(1, 44_100, 6).channels_label(), "multichannel");
     }
 
     #[test]

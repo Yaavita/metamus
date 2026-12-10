@@ -1,0 +1,6 @@
+[package]
+name = "metamus-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Russian/English texts shared by the metamus core and app."

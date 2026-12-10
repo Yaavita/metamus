@@ -5,6 +5,7 @@
 //! только явной кнопкой, запись тегов идёт пачкой с откатом при ошибке,
 //! переименование не выходит за пределы папки и не перезаписывает файлы.
 
+use metamus_i18n::t;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Command;
@@ -37,8 +38,8 @@ enum Scope {
 impl Scope {
     fn note(self) -> &'static str {
         match self {
-            Self::Selected => "выделенные",
-            Self::All => "весь список",
+            Self::Selected => t("ui.tools.selected"),
+            Self::All => t("ui.tools.the-whole-list"),
         }
     }
 }
@@ -179,7 +180,7 @@ impl ToolsPanel {
                 .spawn(async {
                     Command::new("osascript")
                         .arg("-e")
-                        .arg("POSIX path of (choose file with prompt \"Выберите CSV для импорта\" of type {\"public.text\"})")
+                        .arg(t("ui.tools.posix-path-of-choose-file-with"))
                         .output()
                 })
                 .await;
@@ -203,8 +204,12 @@ impl ToolsPanel {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let text = std::fs::read_to_string(&read_path)
-                        .map_err(|error| format!("не удалось прочитать CSV: {error}"))?;
+                    let text = std::fs::read_to_string(&read_path).map_err(|error| {
+                        metamus_i18n::fill(
+                            t("ui.tools.could-not-read-csv-error"),
+                            &[("error", &(error))],
+                        )
+                    })?;
                     let document = parse_csv(&text)?;
                     let refs: Vec<&Track> = tracks.iter().collect();
                     Ok::<CsvImportPlan, String>(csv_import_plan(&document, &refs))
@@ -391,7 +396,7 @@ impl ToolsPanel {
             .iter()
             .map(|edit| (edit.path.clone(), edit.track))
             .collect();
-        self.run_tag_batch("автонумерация", edits, tracks, window, cx);
+        self.run_tag_batch(t("ui.tools.auto-numbering"), edits, tracks, window, cx);
     }
 
     fn apply_import(&mut self, state: ImportState, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,7 +407,7 @@ impl ToolsPanel {
             .iter()
             .map(|change| (change.path.clone(), change.track))
             .collect();
-        self.run_tag_batch("импорт CSV", edits, tracks, window, cx);
+        self.run_tag_batch(t("ui.tools.csv-import"), edits, tracks, window, cx);
     }
 
     fn apply_replace(&mut self, state: ReplaceState, window: &mut Window, cx: &mut Context<Self>) {
@@ -413,7 +418,7 @@ impl ToolsPanel {
             .iter()
             .map(|change| (change.path.clone(), change.track))
             .collect();
-        self.run_tag_batch("поиск и замена", edits, tracks, window, cx);
+        self.run_tag_batch(t("ui.tools.find-and-replace"), edits, tracks, window, cx);
     }
 
     fn apply_rename(&mut self, state: RenameState, window: &mut Window, cx: &mut Context<Self>) {
@@ -456,11 +461,20 @@ impl ToolsPanel {
                 if outcome.errors.is_empty() {
                     this.mode = None;
                     this.notice = None;
-                    window.push_notification(format!("переименовано файлов: {count}"), cx);
+                    window.push_notification(
+                        metamus_i18n::fill(
+                            t("ui.tools.files-renamed-count"),
+                            &[("count", &(count))],
+                        ),
+                        cx,
+                    );
                 } else {
                     let error = outcome.errors.join("; ");
                     this.notice = Some(error.clone());
-                    window.push_notification(format!("переименование: {error}"), cx);
+                    window.push_notification(
+                        metamus_i18n::fill(t("ui.tools.rename-error"), &[("error", &(error))]),
+                        cx,
+                    );
                     if !outcome.rolled_back {
                         this.mode = None;
                     }
@@ -485,7 +499,7 @@ impl ToolsPanel {
             return;
         }
         let started = self.model.update(cx, |model, cx| {
-            let started = model.begin_write("сохраняю…");
+            let started = model.begin_write(t("common.saving"));
             if started {
                 cx.notify();
             }
@@ -545,7 +559,14 @@ impl ToolsPanel {
                 let status = if failed {
                     outcome.errors.join("; ")
                 } else {
-                    format!("{action}: записано {applied} полей в {files} файлах")
+                    metamus_i18n::fill(
+                        t("ui.tools.action-wrote-applied-fields-in-files"),
+                        &[
+                            ("action", &(action)),
+                            ("applied", &(applied)),
+                            ("files", &(files)),
+                        ],
+                    )
                 };
                 this.model.update(cx, |model, cx| {
                     for track in updated {
@@ -598,7 +619,7 @@ impl ToolsPanel {
                 .spawn(async {
                     Command::new("osascript")
                         .arg("-e")
-                        .arg("POSIX path of (choose file name with prompt \"Куда сохранить CSV\" default name \"metamus.csv\")")
+                        .arg(t("ui.tools.posix-path-of-choose-file-name"))
                         .output()
                 })
                 .await;
@@ -623,10 +644,16 @@ impl ToolsPanel {
                     Ok(()) => {
                         this.mode = None;
                         this.notice = None;
-                        window.push_notification(format!("CSV сохранён: {path}"), cx);
+                        window.push_notification(
+                            metamus_i18n::fill(t("ui.tools.csv-saved-path"), &[("path", &(path))]),
+                            cx,
+                        );
                     }
                     Err(error) => {
-                        let message = format!("не удалось сохранить: {error}");
+                        let message = metamus_i18n::fill(
+                            t("ui.tools.could-not-save-error"),
+                            &[("error", &(error))],
+                        );
                         this.notice = Some(message.clone());
                         window.push_notification(format!("CSV: {message}"), cx);
                     }
@@ -682,18 +709,23 @@ impl ToolsPanel {
         let mut preview = export_csv(&sample, self.export_delimiter);
         if state.tracks.len() > sample_len {
             let rest = state.tracks.len() - sample_len;
-            preview.push_str(&format!("\n… ещё {} {}", rest, tracks_word(rest)));
+            preview.push_str(&metamus_i18n::fill(
+                t("ui.tools.more"),
+                &[("0", &(rest)), ("1", &(tracks_word(rest)))],
+            ));
         }
 
         v_flex()
             .h_full()
             .gap(theme::SECTION_GAP)
             .child(note(
-                format!(
-                    "{} · {} {}. В CSV попадут все столбцы: путь, теги, длительность, формат, битрейт, размер.",
-                    state.scope.note(),
-                    state.tracks.len(),
-                    tracks_word(state.tracks.len())
+                metamus_i18n::fill(
+                    t("ui.tools.the-csv-includes-every-column-path"),
+                    &[
+                        ("0", &(state.scope.note())),
+                        ("1", &(state.tracks.len())),
+                        ("2", &(tracks_word(state.tracks.len()))),
+                    ],
                 ),
                 theme,
             ))
@@ -701,7 +733,7 @@ impl ToolsPanel {
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(field_label("Разделитель", theme))
+                    .child(field_label(t("ui.tools.delimiter"), theme))
                     .child(semi)
                     .child(comma),
             )
@@ -722,7 +754,7 @@ impl ToolsPanel {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(section_heading("Предпросмотр CSV", theme))
+                            .child(section_heading(t("ui.tools.csv-preview"), theme))
                             .child(
                                 div()
                                     .text_size(px(10.5))
@@ -747,21 +779,15 @@ impl ToolsPanel {
                             .child(preview),
                     ),
             )
-            .child(note(
-                "duration — секунды, size — байты, bitrate — кбит/с.",
-                theme,
-            ))
-            .child(note(
-                "Файлы музыки не меняются. Имя и место спросит системный диалог.",
-                theme,
-            ))
+            .child(note(t("ui.tools.duration-is-seconds-size-is-bytes"), theme))
+            .child(note(t("ui.tools.music-files-are-not-changed-the"), theme))
             .into_any_element()
     }
 
     fn rename_body(&self, state: &RenameState, theme: &Theme) -> AnyElement {
         let mut body = v_flex().gap(theme::SECTION_GAP);
         if let Some(input) = self.template.as_ref() {
-            body = body.child(labeled_input("Шаблон", input, theme));
+            body = body.child(labeled_input("ui.tools.template", input, theme));
         }
         body = body
             .child(
@@ -775,28 +801,23 @@ impl ToolsPanel {
                     ),
             )
             .child(note(
-                "Подпапки: {album_artist}/{album}/{track:02} {title}. Выход за папку трека запрещён.",
+                t("ui.tools.subfolders-album-artist-album-track-02"),
                 theme,
             ))
             .child(note(
-                format!(
-                    "{} · изменится {}, без изменений {}. Занятые имена блокируют операцию.",
-                    state.scope.note(),
-                    state.plan.changed(),
-                    state.plan.items.len().saturating_sub(state.plan.changed())
-                ),
+                metamus_i18n::fill(t("ui.tools.will-change-unchanged-taken-names-block"), &[("0", &(state.scope.note())), ("1", &(state.plan.changed())), ("2", &(state.plan.items.len().saturating_sub(state.plan.changed())))]),
                 theme,
             ));
 
         if !state.plan.problems.is_empty() {
             body = body.child(danger_box(
-                "Пока нельзя применить",
+                t("ui.tools.cannot-apply-yet"),
                 &state.plan.problems,
                 theme,
             ));
         }
         if state.plan.items.is_empty() {
-            body = body.child(note("Некого переименовывать: в списке нет файлов.", theme));
+            body = body.child(note(t("ui.tools.nothing-to-rename-the-list-has"), theme));
         } else {
             body = body.child(
                 v_flex()
@@ -843,7 +864,7 @@ impl ToolsPanel {
                                         .flex_none()
                                         .text_size(px(10.5))
                                         .text_color(theme.muted_foreground)
-                                        .child("Без изменений"),
+                                        .child(t("ui.tools.no-changes")),
                                 )
                             })
                             .into_any_element()
@@ -861,10 +882,10 @@ impl ToolsPanel {
     ) -> AnyElement {
         let mut body = v_flex().gap(theme::SECTION_GAP);
         if let Some(find) = self.find.as_ref() {
-            body = body.child(labeled_input("Найти", find, theme));
+            body = body.child(labeled_input("common.find", find, theme));
         }
         if let Some(replacement) = self.replacement.as_ref() {
-            body = body.child(labeled_input("Заменить на", replacement, theme));
+            body = body.child(labeled_input("ui.tools.replace-with", replacement, theme));
         }
 
         let flags = self.replace_fields;
@@ -887,13 +908,13 @@ impl ToolsPanel {
         body = body.child(
             v_flex()
                 .gap_2()
-                .child(section_heading("Поля", theme))
+                .child(section_heading(t("ui.tools.fields"), theme))
                 .child(h_flex().gap_1().flex_wrap().children(field_chips)),
         );
 
         body = body.child(chip(
             "replace-case",
-            "Учитывать регистр",
+            t("ui.tools.match-case"),
             self.case_sensitive,
             cx.listener(|this, _, _, cx| {
                 this.case_sensitive = !this.case_sensitive;
@@ -904,25 +925,24 @@ impl ToolsPanel {
 
         body = body
             .child(note(
-                "Замена литеральная, без regex. Пустая замена удаляет найденное; пустое «найти» ничего не меняет.",
+                t("ui.tools.replacement-is-literal-no-regex-an"),
                 theme,
             ))
             .child(note(
-                format!(
-                    "{} · изменений: {} у {} {}.",
-                    state.scope.note(),
-                    state.plan.changes.len(),
-                    state.plan.tracks,
-                    tracks_word(state.plan.tracks)
+                metamus_i18n::fill(
+                    t("ui.tools.changes-in"),
+                    &[
+                        ("0", &(state.scope.note())),
+                        ("1", &(state.plan.changes.len())),
+                        ("2", &(state.plan.tracks)),
+                        ("3", &(tracks_word(state.plan.tracks))),
+                    ],
                 ),
                 theme,
             ));
 
         if state.plan.changes.is_empty() {
-            body = body.child(note(
-                "Совпадений нет. Проверьте «найти», регистр и выбранные поля.",
-                theme,
-            ));
+            body = body.child(note(t("ui.tools.no-matches-check-find-case-and"), theme));
             return body.into_any_element();
         }
 
@@ -937,11 +957,16 @@ impl ToolsPanel {
                         .items_center()
                         .text_size(px(10.5))
                         .text_color(theme.muted_foreground)
-                        .child(div().w(px(132.)).flex_none().child("Файл"))
-                        .child(div().w(theme::LABEL_WIDTH).flex_none().child("Поле"))
-                        .child(div().flex_1().min_w_0().child("Было"))
+                        .child(div().w(px(132.)).flex_none().child(t("common.file")))
+                        .child(
+                            div()
+                                .w(theme::LABEL_WIDTH)
+                                .flex_none()
+                                .child(t("ui.tools.field")),
+                        )
+                        .child(div().flex_1().min_w_0().child(t("ui.tools.before")))
                         .child(div().w(px(10.)).flex_none().child(""))
-                        .child(div().flex_1().min_w_0().child("Станет")),
+                        .child(div().flex_1().min_w_0().child(t("ui.tools.after"))),
                 )
                 .children(state.plan.changes.iter().map(|change| {
                     h_flex()
@@ -1032,7 +1057,7 @@ impl Render for ToolsPanel {
         let theme = cx.theme().clone();
         let (title, subtitle, apply_disabled, height) = match mode {
             Mode::Numbering(state) => (
-                "Автонумерация",
+                t("ui.tools.auto-numbering-2"),
                 format!(
                     "{} · {} {}, {} {}",
                     state.scope.note(),
@@ -1045,7 +1070,7 @@ impl Render for ToolsPanel {
                 540.,
             ),
             Mode::Export(state) => (
-                "Экспорт CSV",
+                t("ui.tools.export-csv"),
                 format!(
                     "{} · {} {}",
                     state.scope.note(),
@@ -1056,7 +1081,7 @@ impl Render for ToolsPanel {
                 540.,
             ),
             Mode::Import(state) => (
-                "Импорт CSV",
+                t("ui.tools.import-csv"),
                 state
                     .source
                     .file_name()
@@ -1066,7 +1091,7 @@ impl Render for ToolsPanel {
                 540.,
             ),
             Mode::Rename(state) => (
-                "Переименование по шаблону",
+                t("ui.tools.rename-from-template"),
                 format!(
                     "{} · {} {}",
                     state.scope.note(),
@@ -1077,11 +1102,13 @@ impl Render for ToolsPanel {
                 540.,
             ),
             Mode::Replace(state) => (
-                "Найти и заменить",
-                format!(
-                    "{} · изменений: {}",
-                    state.scope.note(),
-                    state.plan.changes.len()
+                t("ui.tools.find-and-replace-2"),
+                metamus_i18n::fill(
+                    t("ui.tools.changes"),
+                    &[
+                        ("0", &(state.scope.note())),
+                        ("1", &(state.plan.changes.len())),
+                    ],
                 ),
                 self.busy || state.plan.changes.is_empty(),
                 560.,
@@ -1089,40 +1116,32 @@ impl Render for ToolsPanel {
         };
 
         let hint = if self.busy {
-            "Работаю…".to_string()
+            t("ui.tools.working").to_string()
         } else if let Some(notice) = &self.notice {
             notice.clone()
         } else {
             match mode {
-                Mode::Numbering(_) => {
-                    "Порядок берётся из таблицы. Отмена — в строке состояния.".to_string()
-                }
-                Mode::Export(_) => {
-                    "Имя и место спросит системный диалог. Музыка не меняется.".to_string()
-                }
-                Mode::Import(_) => {
-                    "Пустые ячейки не применяются. Путь сопоставляется с открытым списком."
-                        .to_string()
-                }
+                Mode::Numbering(_) => t("ui.tools.the-order-comes-from-the-table").to_string(),
+                Mode::Export(_) => t("ui.tools.the-system-dialog-asks-for-the").to_string(),
+                Mode::Import(_) => t("ui.tools.empty-cells-are-not-applied-the").to_string(),
                 Mode::Rename(_) => {
-                    "Подпапки — внутри папки трека. Существующие файлы не перезаписываются."
-                        .to_string()
+                    t("ui.tools.subfolders-live-inside-the-track-folder").to_string()
                 }
-                Mode::Replace(_) => "Замена литеральная. Отмена — в строке состояния.".to_string(),
+                Mode::Replace(_) => t("ui.tools.replacement-is-literal-undo-is-in").to_string(),
             }
         };
         let body = self.body(mode, &theme, cx);
         let actions = vec![
             secondary_button(
                 "tools-cancel",
-                "Отмена",
+                t("common.cancel"),
                 !self.busy,
                 cx.listener(|this, _, _, cx| this.close(cx)),
                 cx,
             ),
             primary_button(
                 "tools-apply",
-                "Применить",
+                t("common.apply"),
                 !apply_disabled,
                 cx.listener(|this, _, window, cx| this.apply_current(window, cx)),
                 cx,
@@ -1318,7 +1337,10 @@ fn danger_box(title: &str, lines: &[String], theme: &Theme) -> AnyElement {
                 div()
                     .text_size(px(11.))
                     .text_color(theme.danger)
-                    .child(format!("…и ещё {}", lines.len() - LIMIT)),
+                    .child(metamus_i18n::fill(
+                        t("common.and-more"),
+                        &[("0", &(lines.len() - LIMIT))],
+                    )),
             )
         })
         .into_any_element()
@@ -1326,24 +1348,25 @@ fn danger_box(title: &str, lines: &[String], theme: &Theme) -> AnyElement {
 
 fn numbering_body(state: &NumberingState, theme: &Theme) -> AnyElement {
     let plan = &state.plan;
-    let mut body = v_flex().gap(theme::SECTION_GAP).child(note(
-        "Порядок — как в таблице. В каждый файл запишется номер трека 1..N и «всего треков» N по своей группе.",
-        theme,
-    ));
+    let mut body = v_flex()
+        .gap(theme::SECTION_GAP)
+        .child(note(t("ui.tools.the-order-follows-the-table-each"), theme));
 
     if plan.groups.is_empty() {
-        body = body.child(note("Нет треков для нумерации.", theme));
+        body = body.child(note(t("ui.tools.no-tracks-to-number"), theme));
         return body.into_any_element();
     }
     if plan.edits.is_empty() {
-        body = body.child(note("Все номера уже на месте — записывать нечего.", theme));
+        body = body.child(note(t("ui.tools.all-numbers-are-already-in-place"), theme));
     }
     if plan.skipped_without_file > 0 {
         body = body.child(note(
-            format!(
-                "Без файла пропущено: {} {} — писать некуда.",
-                plan.skipped_without_file,
-                tracks_word(plan.skipped_without_file)
+            metamus_i18n::fill(
+                t("ui.tools.skipped-without-a-file-nowhere-to"),
+                &[
+                    ("0", &(plan.skipped_without_file)),
+                    ("1", &(tracks_word(plan.skipped_without_file))),
+                ],
             ),
             theme,
         ));
@@ -1395,7 +1418,7 @@ fn numbering_body(state: &NumberingState, theme: &Theme) -> AnyElement {
                         div()
                             .flex_none()
                             .text_color(theme.muted_foreground)
-                            .child("было"),
+                            .child(t("ui.tools.before-2")),
                     )
                     .child(
                         div()
@@ -1410,7 +1433,7 @@ fn numbering_body(state: &NumberingState, theme: &Theme) -> AnyElement {
                         div()
                             .flex_none()
                             .text_color(theme.muted_foreground)
-                            .child("→ станет"),
+                            .child(t("ui.tools.to-after")),
                     )
                     .child(
                         div()
@@ -1480,44 +1503,55 @@ fn numbering_body(state: &NumberingState, theme: &Theme) -> AnyElement {
 fn import_body(state: &ImportState, theme: &Theme) -> AnyElement {
     let plan = &state.plan;
     let mut body = v_flex().gap(theme::SECTION_GAP).child(note(
-        format!(
-            "Изменений: {} {}, {} {}. Без изменений: {}. Пустые ячейки не применяются.",
-            plan.changed_tracks(),
-            tracks_word(plan.changed_tracks()),
-            plan.changed_fields(),
-            fields_word(plan.changed_fields()),
-            plan.unchanged
+        metamus_i18n::fill(
+            t("ui.tools.changes-unchanged-empty-cells-are-not"),
+            &[
+                ("0", &(plan.changed_tracks())),
+                ("1", &(tracks_word(plan.changed_tracks()))),
+                ("2", &(plan.changed_fields())),
+                ("3", &(fields_word(plan.changed_fields()))),
+                ("4", &(plan.unchanged)),
+            ],
         ),
         theme,
     ));
 
     if !plan.problems.is_empty() {
-        body = body.child(danger_box("Замечания к CSV", &plan.problems, theme));
+        body = body.child(danger_box(t("ui.tools.csv-notes"), &plan.problems, theme));
     }
     if !plan.missing.is_empty() {
         let mut lines: Vec<String> = plan
             .missing
             .iter()
             .take(6)
-            .map(|path| format!("нет в списке: {path}"))
+            .map(|path| {
+                metamus_i18n::fill(t("ui.tools.not-in-the-list-path"), &[("path", &(path))])
+            })
             .collect();
         if plan.missing.len() > 6 {
-            lines.push(format!("…и ещё {}", plan.missing.len() - 6));
+            lines.push(metamus_i18n::fill(
+                t("common.and-more"),
+                &[("0", &(plan.missing.len() - 6))],
+            ));
         }
-        body = body.child(danger_box("Не найдены в списке", &lines, theme));
+        body = body.child(danger_box(
+            t("ui.tools.not-found-in-the-list"),
+            &lines,
+            theme,
+        ));
     }
     if !plan.ignored_columns.is_empty() {
         body = body.child(note(
-            format!(
-                "Не применяются (только для чтения): {}.",
-                plan.ignored_columns.join(", ")
+            metamus_i18n::fill(
+                t("ui.tools.not-applied-read-only"),
+                &[("0", &(plan.ignored_columns.join(", ")))],
             ),
             theme,
         ));
     }
     if plan.changes.is_empty() {
         body = body.child(note(
-            "Изменений нет: либо всё совпадает, либо подходящих строк не нашлось.",
+            t("ui.tools.no-changes-either-everything-matches-or"),
             theme,
         ));
         return body.into_any_element();
@@ -1596,57 +1630,33 @@ fn import_body(state: &ImportState, theme: &Theme) -> AnyElement {
 }
 
 fn tracks_word(count: usize) -> &'static str {
-    let last_two = count % 100;
-    let last = count % 10;
-    if (11..=14).contains(&last_two) {
-        "треков"
-    } else if last == 1 {
-        "трек"
-    } else if (2..=4).contains(&last) {
-        "трека"
-    } else {
-        "треков"
+    match metamus_i18n::plural_index(count) {
+        0 => t("common.track"),
+        1 => t("common.tracks-2"),
+        _ => t("common.tracks"),
     }
 }
 
 fn files_word(count: usize) -> &'static str {
-    let last_two = count % 100;
-    let last = count % 10;
-    if (11..=14).contains(&last_two) {
-        "файлов"
-    } else if last == 1 {
-        "файл"
-    } else if (2..=4).contains(&last) {
-        "файла"
-    } else {
-        "файлов"
+    match metamus_i18n::plural_index(count) {
+        0 => t("common.file-2"),
+        1 => t("common.files-2"),
+        _ => t("common.files"),
     }
 }
 
 fn groups_word(count: usize) -> &'static str {
-    let last_two = count % 100;
-    let last = count % 10;
-    if (11..=14).contains(&last_two) {
-        "групп"
-    } else if last == 1 {
-        "группа"
-    } else if (2..=4).contains(&last) {
-        "группы"
-    } else {
-        "групп"
+    match metamus_i18n::plural_index(count) {
+        0 => t("ui.tools.group"),
+        1 => t("ui.tools.groups-2"),
+        _ => t("ui.tools.groups"),
     }
 }
 
 fn fields_word(count: usize) -> &'static str {
-    let last_two = count % 100;
-    let last = count % 10;
-    if (11..=14).contains(&last_two) {
-        "полей"
-    } else if last == 1 {
-        "поле"
-    } else if (2..=4).contains(&last) {
-        "поля"
-    } else {
-        "полей"
+    match metamus_i18n::plural_index(count) {
+        0 => t("ui.tools.field-2"),
+        1 => t("ui.tools.fields-3"),
+        _ => t("ui.tools.fields-2"),
     }
 }

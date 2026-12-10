@@ -9,6 +9,7 @@
 //! об ошибках. Без токена работаем как раньше — анонимные запросы, Discogs
 //! отвечает на них с меньшим лимитом.
 
+use metamus_i18n::t;
 use std::io::Read;
 use std::process::Command;
 use std::sync::{OnceLock, RwLock};
@@ -76,7 +77,7 @@ pub fn load_token() -> Option<String> {
 pub fn set_token(value: &str) -> Result<(), String> {
     let token = value.trim();
     if token.is_empty() {
-        return Err("токен пустой: вставьте токен Discogs".to_string());
+        return Err(t("core.discogs.empty-token-paste-a-discogs-token").to_string());
     }
 
     #[cfg(target_os = "macos")]
@@ -93,19 +94,27 @@ pub fn set_token(value: &str) -> Result<(), String> {
                 token,
             ])
             .output()
-            .map_err(|error| format!("Keychain: не удалось запустить security: {error}"))?;
+            .map_err(|error| {
+                metamus_i18n::fill(
+                    t("core.discogs.keychain-could-not-run-security-error"),
+                    &[("error", &(error))],
+                )
+            })?;
         if !output.status.success() {
             // stderr `security` не показываем: туда теоретически может попасть
             // аргумент команды, а это токен.
             return Err(match output.status.code() {
-                Some(code) => format!("Keychain: security не сохранил токен (код {code})"),
-                None => "Keychain: security не сохранил токен".to_string(),
+                Some(code) => metamus_i18n::fill(
+                    t("core.discogs.keychain-security-did-not-save-the"),
+                    &[("code", &(code))],
+                ),
+                None => t("core.discogs.keychain-security-did-not-save-the-2").to_string(),
             });
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        return Err("токен Discogs хранится в macOS Keychain, на этой системе его нет".to_string());
+        return Err(t("core.discogs.the-discogs-token-is-stored-in").to_string());
     }
 
     *token_slot()
@@ -127,17 +136,25 @@ pub fn clear_token() -> Result<(), String> {
                 KEYCHAIN_ACCOUNT,
             ])
             .output()
-            .map_err(|error| format!("Keychain: не удалось запустить security: {error}"))?;
+            .map_err(|error| {
+                metamus_i18n::fill(
+                    t("core.discogs.keychain-could-not-run-security-error"),
+                    &[("error", &(error))],
+                )
+            })?;
         if !output.status.success() && output.status.code() != Some(KEYCHAIN_ITEM_NOT_FOUND) {
             return Err(match output.status.code() {
-                Some(code) => format!("Keychain: security не удалил токен (код {code})"),
-                None => "Keychain: security не удалил токен".to_string(),
+                Some(code) => metamus_i18n::fill(
+                    t("core.discogs.keychain-security-did-not-delete-the"),
+                    &[("code", &(code))],
+                ),
+                None => t("core.discogs.keychain-security-did-not-delete-the-2").to_string(),
             });
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        return Err("токен Discogs хранится в macOS Keychain, на этой системе его нет".to_string());
+        return Err(t("core.discogs.the-discogs-token-is-stored-in").to_string());
     }
 
     *token_slot()
@@ -428,7 +445,7 @@ pub fn search_releases(
         .collect::<Vec<_>>()
         .join(" ");
     if query.is_empty() {
-        return Err("нечего искать: у трека пустые артист, название и альбом".to_string());
+        return Err(t("core.discogs.nothing-to-search-the-track-has").to_string());
     }
 
     let url = format!(
@@ -448,7 +465,12 @@ pub fn release(id: u64) -> Result<DiscogsReleaseDetails, String> {
 /// Скачать картинку по URL и разобрать её как обложку.
 pub fn download_cover(url: &str) -> Result<Cover, String> {
     let bytes = download_bytes(url)?;
-    cover_from_bytes(bytes).map_err(|error| format!("картинка не подошла: {error}"))
+    cover_from_bytes(bytes).map_err(|error| {
+        metamus_i18n::fill(
+            t("core.discogs.image-rejected-error"),
+            &[("error", &(error))],
+        )
+    })
 }
 
 fn agent() -> ureq::Agent {
@@ -462,10 +484,18 @@ fn get_json(url: &str) -> Result<Value, String> {
     // Только запросы к api.discogs.com: картинки лежат на другом хосте,
     // и токен туда не отправляем.
     let response = authorize(agent().get(url)).call().map_err(http_error)?;
-    let text = response
-        .into_string()
-        .map_err(|error| format!("Discogs: не удалось прочитать ответ: {error}"))?;
-    serde_json::from_str(&text).map_err(|error| format!("Discogs: непонятный JSON: {error}"))
+    let text = response.into_string().map_err(|error| {
+        metamus_i18n::fill(
+            t("core.discogs.discogs-could-not-read-the-response"),
+            &[("error", &(error))],
+        )
+    })?;
+    serde_json::from_str(&text).map_err(|error| {
+        metamus_i18n::fill(
+            t("core.discogs.discogs-malformed-json-error"),
+            &[("error", &(error))],
+        )
+    })
 }
 
 fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
@@ -475,9 +505,14 @@ fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
         .into_reader()
         .take(MAX_IMAGE_BYTES)
         .read_to_end(&mut bytes)
-        .map_err(|error| format!("Discogs: не удалось скачать картинку: {error}"))?;
+        .map_err(|error| {
+            metamus_i18n::fill(
+                t("core.discogs.discogs-could-not-download-the-image"),
+                &[("error", &(error))],
+            )
+        })?;
     if bytes.is_empty() {
-        return Err("Discogs: пустая картинка".to_string());
+        return Err(t("core.discogs.discogs-empty-image").to_string());
     }
     Ok(bytes)
 }
@@ -489,16 +524,20 @@ fn download_bytes(url: &str) -> Result<Vec<u8>, String> {
 /// незнакомых кодов — токена в нём нет.
 fn status_error(code: u16, body: &str) -> String {
     match code {
-        401 | 403 => {
-            "Discogs: нужен или неверный токен. Сохраните токен: Настройки → Discogs.".to_string()
-        }
-        429 => "Discogs: слишком много запросов. Подождите минуту и повторите.".to_string(),
+        401 | 403 => t("core.discogs.discogs-token-missing-or-invalid-save").to_string(),
+        429 => t("core.discogs.discogs-too-many-requests-wait-a").to_string(),
         _ => {
             let hint: String = body.trim().chars().take(160).collect();
             if hint.is_empty() {
-                format!("Discogs вернул ошибку {code}")
+                metamus_i18n::fill(
+                    t("core.discogs.discogs-returned-error-code"),
+                    &[("code", &(code))],
+                )
             } else {
-                format!("Discogs вернул ошибку {code}: {hint}")
+                metamus_i18n::fill(
+                    t("core.discogs.discogs-returned-error-code-hint"),
+                    &[("code", &(code)), ("hint", &(hint))],
+                )
             }
         }
     }
@@ -516,7 +555,10 @@ fn http_error(error: ureq::Error) -> String {
             };
             status_error(code, &body)
         }
-        ureq::Error::Transport(error) => format!("нет связи с Discogs: {error}"),
+        ureq::Error::Transport(error) => metamus_i18n::fill(
+            t("core.discogs.cannot-reach-discogs-error"),
+            &[("error", &(error))],
+        ),
     }
 }
 
@@ -539,7 +581,7 @@ fn parse_search(value: &Value) -> Result<Vec<DiscogsRelease>, String> {
     let results = value
         .get("results")
         .and_then(Value::as_array)
-        .ok_or_else(|| "Discogs: в ответе нет списка релизов".to_string())?;
+        .ok_or_else(|| t("core.discogs.discogs-the-response-has-no-release").to_string())?;
     Ok(results.iter().filter_map(parse_search_release).collect())
 }
 
@@ -571,7 +613,7 @@ fn parse_release(value: &Value) -> Result<DiscogsReleaseDetails, String> {
     let id = value
         .get("id")
         .and_then(Value::as_u64)
-        .ok_or_else(|| "Discogs: в релизе нет id".to_string())?;
+        .ok_or_else(|| t("core.discogs.discogs-the-release-has-no-id").to_string())?;
     Ok(DiscogsReleaseDetails {
         id,
         title: text(value, "title").unwrap_or_default(),
@@ -1258,8 +1300,8 @@ mod tests {
     fn wrong_or_missing_token_is_explained() {
         for code in [401, 403] {
             let message = status_error(code, "");
-            assert!(message.contains("токен"), "{message}");
-            assert!(message.contains("Настройки → Discogs"), "{message}");
+            assert!(message.contains("token"), "{message}");
+            assert!(message.contains("Settings → Discogs"), "{message}");
         }
         // Токен в тексте ошибки не появляется — там нет ни значения, ни URL.
         let message = status_error(401, "unauthorized for token=secret");
@@ -1269,8 +1311,8 @@ mod tests {
     #[test]
     fn rate_limit_asks_to_wait() {
         let message = status_error(429, "");
-        assert!(message.contains("слишком много запросов"), "{message}");
-        assert!(message.contains("Подождите"), "{message}");
+        assert!(message.contains("too many requests"), "{message}");
+        assert!(message.contains("Wait"), "{message}");
     }
 
     #[test]
@@ -1278,6 +1320,6 @@ mod tests {
         let message = status_error(500, " внутренняя ошибка ");
         assert!(message.contains("500"), "{message}");
         assert!(message.contains("внутренняя ошибка"), "{message}");
-        assert_eq!(status_error(404, ""), "Discogs вернул ошибку 404");
+        assert_eq!(status_error(404, ""), "Discogs returned error 404");
     }
 }

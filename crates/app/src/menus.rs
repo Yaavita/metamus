@@ -6,6 +6,7 @@
 //! проверяют тесты без UI.
 
 use gpui::{Menu, MenuItem};
+use metamus_i18n::t;
 
 use crate::actions;
 use crate::model::HistoryEntry;
@@ -39,7 +40,7 @@ pub fn history_menu(history: &[HistoryEntry]) -> Vec<HistoryMenuEntry> {
             HistoryMenuEntry {
                 index,
                 title: if index == last {
-                    format!("{label} — текущее")
+                    metamus_i18n::fill(t("ui.menus.label-current"), &[("label", &(label))])
                 } else {
                     label
                 },
@@ -60,13 +61,13 @@ pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
             })
             .collect();
         history_items.push(MenuItem::submenu(Menu {
-            name: "Последние действия".into(),
+            name: t("ui.menus.recent-actions").into(),
             items: entries,
         }));
         history_items.push(MenuItem::separator());
     }
     history_items.push(MenuItem::action(
-        "Отменить последнее действие",
+        t("ui.menus.undo-last-action"),
         actions::UndoLast,
     ));
 
@@ -74,40 +75,43 @@ pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
         Menu {
             name: "Metamus".into(),
             items: vec![
-                MenuItem::action("Настройки…", actions::OpenSettings),
-                MenuItem::action("Закрыть окно", actions::CloseWindow),
+                MenuItem::action(t("ui.menus.settings"), actions::OpenSettings),
+                MenuItem::action(t("ui.menus.close-window"), actions::CloseWindow),
                 MenuItem::separator(),
-                MenuItem::action("Завершить Metamus", actions::Quit),
+                MenuItem::action(t("ui.menus.quit-metamus"), actions::Quit),
             ],
         },
         Menu {
-            name: "Файл".into(),
-            items: vec![MenuItem::action("Открыть папку…", actions::OpenFolder)],
+            name: t("common.file").into(),
+            items: vec![MenuItem::action(
+                t("common.open-folder"),
+                actions::OpenFolder,
+            )],
         },
         Menu {
-            name: "Панели".into(),
+            name: t("ui.menus.panels").into(),
             items: vec![
-                MenuItem::action("Мета", actions::ShowMeta),
-                MenuItem::action("Текст", actions::ShowLyrics),
-                MenuItem::action("Спектр", actions::ShowSpectrum),
-                MenuItem::action("Риппинг", actions::ShowRipping),
+                MenuItem::action(t("common.tags"), actions::ShowMeta),
+                MenuItem::action(t("common.lyrics"), actions::ShowLyrics),
+                MenuItem::action(t("common.spectrum"), actions::ShowSpectrum),
+                MenuItem::action(t("common.ripping"), actions::ShowRipping),
                 MenuItem::separator(),
-                MenuItem::action("Закрыть панель", actions::ClosePanel),
+                MenuItem::action(t("ui.menus.close-panel"), actions::ClosePanel),
             ],
         },
         Menu {
-            name: "История действий".into(),
+            name: t("ui.menus.action-history").into(),
             items: history_items,
         },
         Menu {
-            name: "Инструменты".into(),
+            name: t("ui.menus.tools").into(),
             items: vec![
-                MenuItem::action("Найти и заменить…", actions::FindReplace),
-                MenuItem::action("Переименовать по шаблону…", actions::RenameFiles),
-                MenuItem::action("Автонумерация…", actions::NumberTracks),
+                MenuItem::action(t("ui.menus.find-and-replace"), actions::FindReplace),
+                MenuItem::action(t("ui.menus.rename-from-template"), actions::RenameFiles),
+                MenuItem::action(t("ui.menus.auto-numbering"), actions::NumberTracks),
                 MenuItem::separator(),
-                MenuItem::action("Экспорт CSV…", actions::ExportCsv),
-                MenuItem::action("Импорт CSV…", actions::ImportCsv),
+                MenuItem::action(t("ui.menus.export-csv"), actions::ExportCsv),
+                MenuItem::action(t("ui.menus.import-csv"), actions::ImportCsv),
             ],
         },
     ]
@@ -154,7 +158,7 @@ mod tests {
             vec![2, 1, 0]
         );
         assert!(menu[0].current);
-        assert_eq!(menu[0].title, "третье — текущее");
+        assert_eq!(menu[0].title, "третье — current");
         assert!(!menu[1].current);
         assert!(menu.iter().all(|item| !item.title.trim().is_empty()));
     }
@@ -175,7 +179,7 @@ mod tests {
         let menus = build(&[]);
         let history = menus
             .iter()
-            .find(|menu| menu.name == "История действий")
+            .find(|menu| menu.name == "Action History")
             .unwrap();
         assert!(history
             .items
@@ -192,7 +196,7 @@ mod tests {
         let menus = build(&[entry("одно")]);
         let history = menus
             .iter()
-            .find(|menu| menu.name == "История действий")
+            .find(|menu| menu.name == "Action History")
             .unwrap();
         assert!(history
             .items

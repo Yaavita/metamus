@@ -6,6 +6,8 @@ rust-version.workspace = true
 description = "Domain types for metamus. No UI dependencies."
 
 [dependencies]
+# Общие русско-английские тексты: ошибки ядра и подписи полей переводятся там же, где UI.
+metamus-i18n = { path = "../i18n" }
 # Чтение тегов и параметров файла; без него нельзя показать реальную библиотеку.
 lofty = "0.25"
 # Поиск текста в LRCLIB: простой блокирующий HTTP-клиент и разбор JSON.
