@@ -1,5 +1,6 @@
 //! Таблица файлов: сортировка, столбцы, выделение, удаление из списка.
 
+use metamus_i18n::t;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -82,7 +83,7 @@ impl Column {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Number => "Обложка",
+            Self::Number => t("Обложка"),
             _ => self.sort_key().label(),
         }
     }
@@ -186,7 +187,7 @@ impl Column {
             Self::Bitrate => track
                 .file
                 .as_ref()
-                .map(|file| format!("{} кбит/с", file.bitrate_kbps))
+                .map(|file| metamus_i18n::fill(t("{} кбит/с"), &[("0", &(file.bitrate_kbps))]))
                 .unwrap_or_default(),
             Self::Size => track
                 .file
@@ -559,7 +560,7 @@ impl FilesPanel {
             return;
         };
         let started = self.model.update(cx, |model, cx| {
-            let started = model.begin_write("сохраняю…");
+            let started = model.begin_write(t("сохраняю…"));
             if started {
                 cx.notify();
             }
@@ -610,7 +611,10 @@ impl FilesPanel {
             cx.notify();
         });
         if failed > 0 {
-            window.push_notification(format!("запись: {detail}"), cx);
+            window.push_notification(
+                metamus_i18n::fill(t("запись: {detail}"), &[("detail", &(detail))]),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -1287,7 +1291,7 @@ impl FilesPanel {
                             .flex_none()
                             .text_size(px(10.))
                             .text_color(theme.muted_foreground)
-                            .child("закреплён"),
+                            .child(t("закреплён")),
                     )
                 })
         });
@@ -1327,7 +1331,7 @@ impl FilesPanel {
                             .text_size(px(11.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.foreground)
-                            .child(ellipsize("Столбцы", (width - 68.).max(24.), 11.)),
+                            .child(ellipsize(t("Столбцы"), (width - 68.).max(24.), 11.)),
                     )
                     .child(close_button(
                         "chooser-close",
@@ -1395,9 +1399,12 @@ impl FilesPanel {
             .child(
                 item(
                     if remove_all {
-                        format!("Убрать выбранные ({selected_count})")
+                        metamus_i18n::fill(
+                            t("Убрать выбранные ({selected_count})"),
+                            &[("selected_count", &(selected_count))],
+                        )
                     } else {
-                        "Убрать из списка".to_string()
+                        t("Убрать из списка").to_string()
                     },
                     true,
                     theme,
@@ -1418,7 +1425,7 @@ impl FilesPanel {
             )
             .when_some(path.clone(), |this, path| {
                 this.child(
-                    item("Прослушать".to_string(), false, theme)
+                    item(t("Прослушать").to_string(), false, theme)
                         .id("menu-play")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             open_audio_preview(&path);
@@ -1429,7 +1436,7 @@ impl FilesPanel {
             })
             .when_some(path, |this, path| {
                 this.child(
-                    item("Показать в папке".to_string(), false, theme)
+                    item(t("Показать в папке").to_string(), false, theme)
                         .id("menu-reveal")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let _ = Command::new("open").arg("-R").arg(&path).spawn();
@@ -1444,22 +1451,22 @@ impl FilesPanel {
     fn empty_state(&self, loading: bool, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (title, hint) = if loading {
             (
-                "Читаю файлы…",
-                "это может занять пару секунд — список появится сам",
+                t("Читаю файлы…"),
+                t("это может занять пару секунд — список появится сам"),
             )
         } else {
             (
-                "Перетащите папку или файлы сюда",
-                "Программа только читает теги и ничего не меняет без вашего действия",
+                t("Перетащите папку или файлы сюда"),
+                t("Программа только читает теги и ничего не меняет без вашего действия"),
             )
         };
         let choose = (!loading).then(|| {
             secondary_button(
                 "empty-open-folder",
                 if self.choosing_folder {
-                    "Выбираю папку…"
+                    t("Выбираю папку…")
                 } else {
-                    "Открыть папку…"
+                    t("Открыть папку…")
                 },
                 !self.choosing_folder,
                 cx.listener(|this, _, window, cx| this.choose_folder(window, cx)),

@@ -8,6 +8,7 @@
 //! Панель активна только когда открыта: закрытая ничего не считает и не
 //! держит фоновую задачу.
 
+use metamus_i18n::t;
 use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -254,7 +255,10 @@ impl Render for SpectrumPanel {
             let selected = model.selected_tracks().count();
             if selected > 1 {
                 if let Some(text) = identity {
-                    identity = Some(format!("{text} · первый из {selected} выбранных"));
+                    identity = Some(metamus_i18n::fill(
+                        t("{text} · первый из {selected} выбранных"),
+                        &[("text", &(text)), ("selected", &(selected))],
+                    ));
                 }
             }
             (track.is_some(), identity)
@@ -271,22 +275,22 @@ impl Render for SpectrumPanel {
             spectrum_view(rendered, self.hover, identity, self.compact, &theme, cx)
         } else if loading {
             centered_note(
-                "считаю спектрограмму…",
-                "файл декодируется в фоне, окно остаётся отзывчивым",
+                t("считаю спектрограмму…"),
+                t("файл декодируется в фоне, окно остаётся отзывчивым"),
                 theme.muted_foreground,
             )
             .into_any_element()
         } else if let Some(error) = error {
-            centered_note("не удалось посчитать спектр", error, theme.danger).into_any_element()
+            centered_note(t("не удалось посчитать спектр"), error, theme.danger).into_any_element()
         } else if has_track {
             centered_note(
-                "спектрограмма недоступна",
-                "у трека нет аудиофайла",
+                t("спектрограмма недоступна"),
+                t("у трека нет аудиофайла"),
                 theme.muted_foreground,
             )
             .into_any_element()
         } else {
-            centered_note("Выберите трек", "", theme.muted_foreground).into_any_element()
+            centered_note(t("Выберите трек"), "", theme.muted_foreground).into_any_element()
         };
 
         v_flex()
@@ -450,12 +454,18 @@ fn cutoff_badge(cutoff_hz: f32, spectrogram: &Spectrogram, theme: &Theme) -> Div
     // справка. Одна значащая цифра: «≈16 кГц», а не «≈16,1 кГц».
     let (text, color) = if lost {
         (
-            format!("≈{:.0} кГц", cutoff_hz / 1000.0),
+            metamus_i18n::fill(
+                t("≈{hz} кГц"),
+                &[("hz", &(format!("{:.0}", cutoff_hz / 1000.0)))],
+            ),
             theme.warning.opacity(0.75),
         )
     } else {
         (
-            format!("полоса до {:.0} кГц", max_hz / 1000.0),
+            metamus_i18n::fill(
+                t("полоса до {hz} кГц"),
+                &[("hz", &(format!("{:.0}", max_hz / 1000.0)))],
+            ),
             theme.muted_foreground,
         )
     };
@@ -524,11 +534,13 @@ fn hover_layer(hover: (f32, f32), spectrogram: &Spectrogram, theme: &Theme) -> A
                 .text_size(px(CAPTION_SIZE))
                 .line_height(px(CAPTION_LINE_HEIGHT))
                 .text_color(theme.foreground.opacity(0.9))
-                .child(format!(
-                    "{} · {:.1} кГц · −{:.0} дБ",
-                    format_duration(seconds),
-                    hz / 1000.0,
-                    db.abs()
+                .child(metamus_i18n::fill(
+                    t("{time} · {hz} кГц · −{db} дБ"),
+                    &[
+                        ("time", &(format_duration(seconds))),
+                        ("hz", &(format!("{:.1}", hz / 1000.0))),
+                        ("db", &(format!("{:.0}", db.abs()))),
+                    ],
                 )),
         )
         .into_any_element()
@@ -625,7 +637,7 @@ fn frequency_axis(spectrogram: &Spectrogram, theme: &Theme) -> Div {
         let top = 1.0 - fraction;
         let is_top = index + 1 == ticks.len();
         let label = if is_top {
-            format!("{:.0} кГц", hz / 1000.0)
+            metamus_i18n::fill(t("{hz} кГц"), &[("hz", &(format!("{:.0}", hz / 1000.0)))])
         } else {
             format!("{:.0}", hz / 1000.0)
         };
@@ -755,7 +767,7 @@ fn color_bar(theme: &Theme, compact: bool) -> Div {
                     .text_size(px(CAPTION_SIZE))
                     .line_height(px(CAPTION_LINE_HEIGHT))
                     .text_color(label)
-                    .child("0 дБ"),
+                    .child(t("0 дБ")),
             )
             .child(
                 div()
@@ -790,7 +802,10 @@ fn track_identity(track: &Track) -> Option<String> {
     parts.push(file.file_name().to_string());
     parts.push(track.format.label().to_string());
     if file.bitrate_kbps > 0 {
-        parts.push(format!("{} кбит/с", file.bitrate_kbps));
+        parts.push(metamus_i18n::fill(
+            t("{} кбит/с"),
+            &[("0", &(file.bitrate_kbps))],
+        ));
     }
     Some(parts.join(" · "))
 }

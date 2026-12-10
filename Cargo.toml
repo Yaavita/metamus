@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/app"]
+members = ["crates/core", "crates/app", "crates/i18n"]
 
 [workspace.package]
 description = "Music library workbench: tags, covers, spectrum, lyrics and ripping in one window"

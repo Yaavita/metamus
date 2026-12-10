@@ -18,6 +18,7 @@ mod theme;
 use gpui::prelude::*;
 use gpui::{px, size, App, Application, Bounds, WeakEntity, WindowBounds, WindowOptions};
 use gpui_component::{Root, Theme, ThemeMode, TitleBar};
+use metamus_i18n::t;
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -143,6 +144,31 @@ fn register_menu_actions(cx: &mut App) {
             }
         });
     });
+    cx.on_action(|action: &SetLanguage, cx| {
+        let lang = action.lang;
+        if let Err(error) = crate::settings::set_language(lang) {
+            eprintln!(
+                "{}",
+                metamus_i18n::fill(
+                    t("не удалось сохранить язык: {error}"),
+                    &[("error", &(error))]
+                )
+            );
+        }
+        metamus_i18n::set_lang(lang);
+        // Меню занято обработкой события: меняем его и перерисовываем окна
+        // после неё. Строки берутся через t() в момент отрисовки, поэтому
+        // перезапуск не нужен.
+        cx.defer(move |cx| {
+            if let Some(shell) = shell_entity(cx) {
+                shell.update(cx, |shell, cx| shell.rebuild_menus(cx));
+            } else {
+                cx.set_menus(crate::menus::build(&[]));
+            }
+            crate::settings::refresh_window_title(cx);
+            cx.refresh_windows();
+        });
+    });
     cx.on_action(|_: &OpenSettings, cx| {
         // Меню занято обработкой события — новое окно открываем после неё.
         cx.defer(crate::settings::open_window);
@@ -200,6 +226,8 @@ fn main() {
     Application::new()
         .with_assets(assets::Assets)
         .run(|cx: &mut App| {
+            // Язык нужен до первого окна: все подписи идут через t().
+            metamus_i18n::set_lang(crate::settings::language());
             // Тема и контролы gpui-component. Тёмная тема — требование продукта,
             // поэтому не полагаемся на системную.
             gpui_component::init(cx);

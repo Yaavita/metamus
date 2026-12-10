@@ -4,6 +4,7 @@
 //! поля — запись. Если выделено несколько треков, показывается общее значение
 //! («Смешанный», если оно разное), а запись идёт во все выделенные файлы.
 
+use metamus_i18n::t;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
@@ -238,7 +239,7 @@ impl MetaPanel {
             if is_date_field(field) && field != TagField::Year {
                 state.mask_pattern(date_format.mask())
             } else if field == TagField::Year {
-                state.placeholder("ГГГГ")
+                state.placeholder(t("ГГГГ"))
             } else {
                 state
             }
@@ -377,7 +378,7 @@ impl MetaPanel {
                     div()
                         .text_size(px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Настроить обложку"),
+                        .child(t("Настроить обложку")),
                 )
                 .w(px(520.))
                 .child(view.clone())
@@ -414,7 +415,13 @@ impl MetaPanel {
             },
         );
         if let Err(error) = opened {
-            window.push_notification(format!("не удалось открыть Discogs: {error}"), cx);
+            window.push_notification(
+                metamus_i18n::fill(
+                    t("не удалось открыть Discogs: {error}"),
+                    &[("error", &(error))],
+                ),
+                cx,
+            );
         }
     }
 
@@ -452,7 +459,7 @@ impl MetaPanel {
     /// Начать фоновую запись; `false` — уже идёт другая.
     fn begin_write(&mut self, cx: &mut Context<Self>) -> bool {
         self.model.update(cx, |model, cx| {
-            let started = model.begin_write("сохраняю…");
+            let started = model.begin_write(t("сохраняю…"));
             if started {
                 cx.notify();
             }
@@ -486,7 +493,10 @@ impl MetaPanel {
             cx.notify();
         });
         if failed > 0 {
-            window.push_notification(format!("запись: {detail}"), cx);
+            window.push_notification(
+                metamus_i18n::fill(t("запись: {detail}"), &[("detail", &(detail))]),
+                cx,
+            );
         }
         cx.notify();
     }
@@ -525,7 +535,7 @@ impl MetaPanel {
         if !self.begin_write(cx) {
             return;
         }
-        self.cover_status = Some("сохраняю…".to_string());
+        self.cover_status = Some(t("сохраняю…").to_string());
         let targets = self.targets(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -533,7 +543,7 @@ impl MetaPanel {
                 .spawn(async move { tag_write::remove_covers(&targets) })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                this.finish_cover_write(outcome, "удаление обложки", window, cx);
+                this.finish_cover_write(outcome, t("удаление обложки"), window, cx);
             })
             .ok();
         })
@@ -553,7 +563,7 @@ impl MetaPanel {
                 .spawn(async {
                     Command::new("osascript")
                         .arg("-e")
-                        .arg("POSIX path of (choose file with prompt \"Выберите обложку\" of type {\"public.image\"})")
+                        .arg(t("POSIX path of (choose file with prompt \"Выберите обложку\" of type {\"public.image\"})"))
                         .output()
                 })
                 .await;
@@ -579,8 +589,8 @@ impl MetaPanel {
                 }
                 Err(error) => {
                     this.update_in(cx, |this, window, cx| {
-                        window.push_notification(format!("обложка: {error}"), cx);
-                        this.cover_status = Some(format!("обложка: {error}"));
+                        window.push_notification(metamus_i18n::fill(t("обложка: {error}"), &[("error", &(error))]), cx);
+                        this.cover_status = Some(metamus_i18n::fill(t("обложка: {error}"), &[("error", &(error))]));
                         cx.notify();
                     })
                     .ok();
@@ -606,8 +616,14 @@ impl MetaPanel {
                 }
                 Err(error) => {
                     this.update_in(cx, |this, window, cx| {
-                        window.push_notification(format!("обложка: {error}"), cx);
-                        this.cover_status = Some(format!("обложка: {error}"));
+                        window.push_notification(
+                            metamus_i18n::fill(t("обложка: {error}"), &[("error", &(error))]),
+                            cx,
+                        );
+                        this.cover_status = Some(metamus_i18n::fill(
+                            t("обложка: {error}"),
+                            &[("error", &(error))],
+                        ));
                         cx.notify();
                     })
                     .ok();
@@ -622,7 +638,7 @@ impl MetaPanel {
         if !self.begin_write(cx) {
             return;
         }
-        self.cover_status = Some("сохраняю…".to_string());
+        self.cover_status = Some(t("сохраняю…").to_string());
         let targets = self.targets(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -630,7 +646,7 @@ impl MetaPanel {
                 .spawn(async move { tag_write::apply_cover(&targets, &cover) })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                this.finish_cover_write(outcome, "обложка", window, cx);
+                this.finish_cover_write(outcome, t("обложка"), window, cx);
             })
             .ok();
         })
@@ -666,9 +682,7 @@ impl MetaPanel {
                 Some(CoverFormat::Webp) => "webp",
                 None => "img",
             };
-            let script = format!(
-                "POSIX path of (choose file name with prompt \"Куда сохранить обложку\" default name \"cover.{extension}\")"
-            );
+            let script = metamus_i18n::fill(t("POSIX path of (choose file name with prompt \"Куда сохранить обложку\" default name \"cover.{extension}\")"), &[("extension", &(extension))]);
             let output = cx
                 .background_executor()
                 .spawn(async move {
@@ -690,13 +704,13 @@ impl MetaPanel {
             this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(()) => {
-                        this.cover_status = Some("Обложка сохранена".to_string());
-                        window.push_notification(format!("обложка сохранена: {path}"), cx);
+                        this.cover_status = Some(t("Обложка сохранена").to_string());
+                        window.push_notification(metamus_i18n::fill(t("обложка сохранена: {path}"), &[("path", &(path))]), cx);
                     }
                     Err(error) => {
-                        this.cover_status = Some(format!("экспорт: {error}"));
+                        this.cover_status = Some(metamus_i18n::fill(t("экспорт: {error}"), &[("error", &(error))]));
                         window.push_notification(
-                            format!("не удалось сохранить обложку: {error}"),
+                            metamus_i18n::fill(t("не удалось сохранить обложку: {error}"), &[("error", &(error))]),
                             cx,
                         );
                     }
@@ -729,7 +743,7 @@ impl MetaPanel {
             }
         };
         let plan_index = plan.index;
-        self.cover_status = Some("сохраняю…".to_string());
+        self.cover_status = Some(t("сохраняю…").to_string());
 
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -743,7 +757,10 @@ impl MetaPanel {
                     report
                 });
                 this.cover_status = Some(report.summary());
-                window.push_notification(format!("обложки: {}", report.summary()), cx);
+                window.push_notification(
+                    metamus_i18n::fill(t("обложки: {}"), &[("0", &(report.summary()))]),
+                    cx,
+                );
                 cx.notify();
             })
             .ok();
@@ -798,7 +815,7 @@ impl MetaPanel {
 
         let (text, muted) = match &shown {
             Shown::Value(value) => (value.clone(), value.is_empty()),
-            Shown::Mixed => ("Смешанный".to_string(), true),
+            Shown::Mixed => (t("Смешанный").to_string(), true),
             Shown::Empty => ("—".to_string(), true),
         };
 
@@ -912,9 +929,9 @@ impl MetaPanel {
                     Some((error.clone(), true))
                 } else if is_date_field(field) {
                     Some((
-                        format!(
-                            "Формат: {}",
-                            settings::current_settings().date_format.label()
+                        metamus_i18n::fill(
+                            t("Формат: {}"),
+                            &[("0", &(settings::current_settings().date_format.label()))],
                         ),
                         false,
                     ))
@@ -1033,7 +1050,7 @@ impl MetaPanel {
                 div()
                     .text_size(px(11.))
                     .text_color(theme.muted_foreground)
-                    .child("из"),
+                    .child(t("из")),
             )
             .child(part(total_field, total, 20.))
             .into_any_element()
@@ -1043,7 +1060,7 @@ impl MetaPanel {
     fn compilation_row(&self, tracks: &[&Track], theme: &Theme, cx: &Context<Self>) -> AnyElement {
         let all_true = !tracks.is_empty() && tracks.iter().all(|t| t.compilation == Some(true));
         let all_false = tracks.iter().all(|t| t.compilation != Some(true));
-        let caption = if all_false { "Нет" } else { "Да" };
+        let caption = if all_false { t("Нет") } else { t("Да") };
         h_flex()
             .id("meta-compilation")
             .h(theme::DETAIL_ROW_HEIGHT)
@@ -1074,7 +1091,7 @@ impl MetaPanel {
                     .whitespace_nowrap()
                     .text_size(px(11.))
                     .text_color(theme.muted_foreground)
-                    .child("Сборник"),
+                    .child(t("Сборник")),
             )
             .child(choice_mark(all_true, false, theme))
             .child(
@@ -1102,7 +1119,7 @@ impl MetaPanel {
             .copied()
             .map(|field| match field {
                 TagField::TrackNumber => self.number_pair_row(
-                    "Трек",
+                    t("Трек"),
                     TagField::TrackNumber,
                     TagField::TrackTotal,
                     tracks,
@@ -1110,7 +1127,7 @@ impl MetaPanel {
                     cx,
                 ),
                 TagField::DiscNumber => self.number_pair_row(
-                    "Диск",
+                    t("Диск"),
                     TagField::DiscNumber,
                     TagField::DiscTotal,
                     tracks,
@@ -1199,9 +1216,12 @@ impl MetaPanel {
         let group = format!("tag-row-{}", field as usize);
         let count = self.model.read(cx).selected_tracks().count();
         let tooltip = if count > 1 {
-            format!("Удалить поле у {count} {}", tracks_word(count))
+            metamus_i18n::fill(
+                t("Удалить поле у {count} {}"),
+                &[("count", &(count)), ("1", &(tracks_word(count)))],
+            )
         } else {
-            "Удалить поле".to_string()
+            t("Удалить поле").to_string()
         };
         div()
             .id(gpui::ElementId::named_usize("tag-delete", field as usize))
@@ -1239,9 +1259,9 @@ impl MetaPanel {
 /// Заголовок секции тегов: при мультивыделении показывает, сколько выбрано.
 fn tags_title(count: usize, theme: &Theme) -> AnyElement {
     let text = if count > 1 {
-        format!("Теги · выбрано {count}")
+        metamus_i18n::fill(t("Теги · выбрано {count}"), &[("count", &(count))])
     } else {
-        "Теги".to_string()
+        t("Теги").to_string()
     };
     section_heading(text, theme).into_any_element()
 }
@@ -1250,12 +1270,12 @@ fn tags_title(count: usize, theme: &Theme) -> AnyElement {
 fn tracks_word(count: usize) -> &'static str {
     let tail = count % 100;
     if (11..=14).contains(&tail) {
-        return "треков";
+        return t("треков");
     }
     match count % 10 {
-        1 => "трек",
-        2..=4 => "трека",
-        _ => "треков",
+        1 => t("трек"),
+        2..=4 => t("трека"),
+        _ => t("треков"),
     }
 }
 
@@ -1289,7 +1309,7 @@ fn cover_art(track: &Track, theme: &Theme) -> AnyElement {
                 div()
                     .text_size(px(10.5))
                     .text_color(theme.muted_foreground)
-                    .child("Нет обложки"),
+                    .child(t("Нет обложки")),
             )
             .into_any_element(),
     }
@@ -1314,14 +1334,14 @@ fn cover_chip(track: &Track, theme: &Theme) -> AnyElement {
 /// `500 × 500 px · JPEG · 76 КБ`; всё уже лежит в Track/FileInfo, без чтения в render.
 fn cover_chip_label(track: &Track) -> String {
     let Some(file) = track.file.as_ref() else {
-        return "без обложки".to_string();
+        return t("без обложки").to_string();
     };
     let Some(path) = file.cover_path.as_deref() else {
-        return "без обложки".to_string();
+        return t("без обложки").to_string();
     };
     let dimensions = match (file.cover_width, file.cover_height) {
         (Some(width), Some(height)) => format!("{width} × {height} px"),
-        _ => "размер неизвестен".to_string(),
+        _ => t("размер неизвестен").to_string(),
     };
     let format = cover_format_label(path);
     match file.cover_bytes {
@@ -1363,7 +1383,7 @@ fn cover_format_label(path: &str) -> &'static str {
 
 fn cover_kb_label(bytes: u64) -> String {
     let kb = (bytes as f64 / 1024.).round().max(1.) as u64;
-    format!("{kb} КБ")
+    metamus_i18n::fill(t("{kb} КБ"), &[("kb", &(kb))])
 }
 
 /// Иконка-кнопка на плавающем тулбаре обложки: 28 × 28, тёмная подложка
@@ -1430,7 +1450,7 @@ impl Render for MetaPanel {
                     div()
                         .text_size(px(12.))
                         .text_color(theme.muted_foreground)
-                        .child("Выберите трек"),
+                        .child(t("Выберите трек")),
                 );
         };
 
@@ -1453,9 +1473,9 @@ impl Render for MetaPanel {
             "meta-cover-replace",
             IMAGE_PLUS_ICON,
             if has_cover {
-                "Заменить обложку"
+                t("Заменить обложку")
             } else {
-                "Добавить обложку"
+                t("Добавить обложку")
             }
             .to_string(),
             &theme,
@@ -1470,7 +1490,7 @@ impl Render for MetaPanel {
             tools.push(cover_tool_button(
                 "meta-cover-adjust",
                 SLIDERS_ICON,
-                "Настроить…".to_string(),
+                t("Настроить…").to_string(),
                 &theme,
                 false,
                 cx.listener(|this, _, window, cx| {
@@ -1484,7 +1504,7 @@ impl Render for MetaPanel {
             tools.push(cover_tool_button(
                 "meta-cover-export",
                 DOWNLOAD_ICON,
-                "Экспортировать обложку".to_string(),
+                t("Экспортировать обложку").to_string(),
                 &theme,
                 false,
                 cx.listener(|this, _, window, cx| {
@@ -1493,9 +1513,12 @@ impl Render for MetaPanel {
                 }),
             ));
             let tooltip = if cover_count > 1 {
-                format!("Удалить у {cover_count} треков")
+                metamus_i18n::fill(
+                    t("Удалить у {cover_count} треков"),
+                    &[("cover_count", &(cover_count))],
+                )
             } else {
-                "Удалить обложку".to_string()
+                t("Удалить обложку").to_string()
             };
             tools.push(cover_tool_button(
                 "meta-cover-remove",
@@ -1514,7 +1537,7 @@ impl Render for MetaPanel {
             tools.push(cover_tool_button(
                 "meta-cover-preview",
                 EYE_ICON,
-                "Просмотр".to_string(),
+                t("Просмотр").to_string(),
                 &theme,
                 false,
                 cx.listener(move |_this, _, window, cx| {
@@ -1659,7 +1682,7 @@ impl Render for MetaPanel {
                                                                 this.undo_cover(window, cx)
                                                             },
                                                         ))
-                                                        .child("Отменить"),
+                                                        .child(t("Отменить")),
                                                 );
                                             }
                                             column.child(row)
@@ -1701,7 +1724,7 @@ impl Render for MetaPanel {
                                                         theme.blue,
                                                         px(12.),
                                                     ))
-                                                    .child("Найти в Discogs…"),
+                                                    .child(t("Найти в Discogs…")),
                                             ),
                                     )
                                     .when(selected.len() > 1, |column| {
@@ -1710,10 +1733,12 @@ impl Render for MetaPanel {
                                                 .mt_1()
                                                 .text_size(px(10.5))
                                                 .text_color(theme.muted_foreground)
-                                                .child(format!(
-                                                    "{} {} · правки во все · показан первый",
-                                                    selected.len(),
-                                                    tracks_word(selected.len())
+                                                .child(metamus_i18n::fill(
+                                                    t("{} {} · правки во все · показан первый"),
+                                                    &[
+                                                        ("0", &(selected.len())),
+                                                        ("1", &(tracks_word(selected.len()))),
+                                                    ],
                                                 )),
                                         )
                                     })
@@ -1726,9 +1751,9 @@ impl Render for MetaPanel {
                                     .child(div().mt_3().mb_2().h(px(1.)).bg(theme.border))
                                     .child(section_title(
                                         if selected.len() > 1 {
-                                            "Файл первого"
+                                            t("Файл первого")
                                         } else {
-                                            "Файл"
+                                            t("Файл")
                                         },
                                         &theme,
                                     ))
@@ -1775,7 +1800,7 @@ fn path_row(path: String, theme: &Theme) -> AnyElement {
         let full = path.clone();
         row = row.tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx));
     }
-    row.child(detail_row("Путь", shown, theme))
+    row.child(detail_row(t("Путь"), shown, theme))
         .into_any_element()
 }
 
@@ -1801,7 +1826,10 @@ fn display_value(track: &Track, field: TagField) -> String {
             return String::new();
         };
         return match track.total_tracks {
-            Some(total) if total > 0 => format!("{number} из {total}"),
+            Some(total) if total > 0 => metamus_i18n::fill(
+                t("{number} из {total}"),
+                &[("number", &(number)), ("total", &(total))],
+            ),
             _ => number.to_string(),
         };
     }
@@ -1830,29 +1858,29 @@ fn shown_from(values: impl IntoIterator<Item = String>) -> Shown {
 /// на панели 300 px 96 px не вмещали «Оригинальный автор текста» и сортировку.
 fn label_for(field: TagField) -> &'static str {
     match field {
-        TagField::TrackNumber => "Трек",
-        TagField::DiscNumber => "Диск",
-        TagField::SetSubtitle => "Подзаг. набора",
-        TagField::CatalogNumber => "Каталожный номер",
-        TagField::OriginalReleaseDate => "Дата оригинала",
-        TagField::OriginalAlbum => "Ориг. альбом",
-        TagField::OriginalArtist => "Ориг. артист",
-        TagField::OriginalLyricist => "Ориг. автор",
-        TagField::OriginalFileName => "Исходный файл",
-        TagField::SortAlbum => "Сорт.: альбом",
-        TagField::SortAlbumArtist => "Сорт.: арт. альб.",
-        TagField::SortArtist => "Сорт.: артист",
-        TagField::SortComposer => "Сорт.: композитор",
-        TagField::SortTitle => "Сорт.: название",
-        TagField::PodcastDescription => "Описание подкаста",
-        TagField::PodcastKeywords => "Слова подкаста",
-        TagField::RadioOwner => "Владелец радио",
-        TagField::EncodingInfo => "Параметры",
-        TagField::EncodedBy => "Кем закодировано",
-        TagField::MediaType => "Тип носителя",
-        TagField::ProducerNotice => "Прим. продюсера",
-        TagField::InvolvedPeople => "Участники записи",
-        TagField::PlaylistDelay => "Задержка плейлиста",
+        TagField::TrackNumber => t("Трек"),
+        TagField::DiscNumber => t("Диск"),
+        TagField::SetSubtitle => t("Подзаг. набора"),
+        TagField::CatalogNumber => t("Каталожный номер"),
+        TagField::OriginalReleaseDate => t("Дата оригинала"),
+        TagField::OriginalAlbum => t("Ориг. альбом"),
+        TagField::OriginalArtist => t("Ориг. артист"),
+        TagField::OriginalLyricist => t("Ориг. автор"),
+        TagField::OriginalFileName => t("Исходный файл"),
+        TagField::SortAlbum => t("Сорт.: альбом"),
+        TagField::SortAlbumArtist => t("Сорт.: арт. альб."),
+        TagField::SortArtist => t("Сорт.: артист"),
+        TagField::SortComposer => t("Сорт.: композитор"),
+        TagField::SortTitle => t("Сорт.: название"),
+        TagField::PodcastDescription => t("Описание подкаста"),
+        TagField::PodcastKeywords => t("Слова подкаста"),
+        TagField::RadioOwner => t("Владелец радио"),
+        TagField::EncodingInfo => t("Параметры"),
+        TagField::EncodedBy => t("Кем закодировано"),
+        TagField::MediaType => t("Тип носителя"),
+        TagField::ProducerNotice => t("Прим. продюсера"),
+        TagField::InvolvedPeople => t("Участники записи"),
+        TagField::PlaylistDelay => t("Задержка плейлиста"),
         other => other.label(),
     }
 }
@@ -1860,9 +1888,9 @@ fn label_for(field: TagField) -> &'static str {
 /// Подпись и стрелка collapse-кнопки. Вынесено чисто для теста.
 fn collapse_label(expanded: bool) -> (&'static str, &'static str) {
     if expanded {
-        ("Свернуть", "▴")
+        (t("Свернуть"), "▴")
     } else {
-        ("Ещё", "▾")
+        (t("Ещё"), "▾")
     }
 }
 
@@ -1952,7 +1980,15 @@ fn calendar_grid(
         rows.push(h_flex().gap(px(4.)).children(cells).into_any_element());
     }
 
-    let weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+    let weekdays = [
+        t("Пн"),
+        t("Вт"),
+        t("Ср"),
+        t("Чт"),
+        t("Пт"),
+        t("Сб"),
+        t("Вс"),
+    ];
     v_flex()
         .w(px(196.))
         .gap(px(4.))
@@ -2049,21 +2085,22 @@ impl DateCalendar {
 }
 
 fn month_name(month: u32) -> &'static str {
-    const MONTHS: [&str; 12] = [
-        "Январь",
-        "Февраль",
-        "Март",
-        "Апрель",
-        "Май",
-        "Июнь",
-        "Июль",
-        "Август",
-        "Сентябрь",
-        "Октябрь",
-        "Ноябрь",
-        "Декабрь",
+    // Массив не `const`: подписи зависят от выбранного языка.
+    let months = [
+        t("Январь"),
+        t("Февраль"),
+        t("Март"),
+        t("Апрель"),
+        t("Май"),
+        t("Июнь"),
+        t("Июль"),
+        t("Август"),
+        t("Сентябрь"),
+        t("Октябрь"),
+        t("Ноябрь"),
+        t("Декабрь"),
     ];
-    MONTHS
+    months
         .get(month.saturating_sub(1) as usize)
         .copied()
         .unwrap_or("")
@@ -2164,13 +2201,13 @@ fn date_input_to_iso(
     }
     if field == TagField::Year {
         if value.len() != 4 || !value.chars().all(|c| c.is_ascii_digit()) {
-            return Err("ГГГГ: год — четыре цифры".to_string());
+            return Err(t("ГГГГ: год — четыре цифры").to_string());
         }
         let year = value
             .parse::<u32>()
-            .map_err(|_| "ГГГГ: год — четыре цифры")?;
+            .map_err(|_| t("ГГГГ: год — четыре цифры"))?;
         if !(1000..=9999).contains(&year) {
-            return Err("ГГГГ: год 1000–9999".to_string());
+            return Err(t("ГГГГ: год 1000–9999").to_string());
         }
         return Ok(value.to_string());
     }
@@ -2179,15 +2216,20 @@ fn date_input_to_iso(
         .parse(value)
         .or_else(|| settings::DateFormat::Iso.parse(value));
     let Some(date) = date else {
-        return Err(format!(
-            "{}: нужен формат {}, например {}",
-            "Дата",
-            format.label(),
-            format.format(settings::DateParts {
-                year: 2024,
-                month: 1,
-                day: 31,
-            })
+        return Err(metamus_i18n::fill(
+            t("{}: нужен формат {}, например {}"),
+            &[
+                ("0", &(t("Дата"))),
+                ("1", &(format.label())),
+                (
+                    "2",
+                    &(format.format(settings::DateParts {
+                        year: 2024,
+                        month: 1,
+                        day: 31,
+                    })),
+                ),
+            ],
         ));
     };
     Ok(date.iso())
@@ -2203,7 +2245,13 @@ fn open_cover_in_preview(track: Track, window: &mut Window, cx: &mut Context<Met
         return;
     };
     if let Err(error) = Command::new("qlmanage").arg("-p").arg(path).spawn() {
-        window.push_notification(format!("не удалось открыть Quick Look: {error}"), cx);
+        window.push_notification(
+            metamus_i18n::fill(
+                t("не удалось открыть Quick Look: {error}"),
+                &[("error", &(error))],
+            ),
+            cx,
+        );
     }
 }
 
@@ -2211,7 +2259,7 @@ fn file_rows(track: &Track, theme: &Theme) -> Vec<AnyElement> {
     let file = track.file.as_ref();
     vec![
         tag_row(
-            "Формат",
+            t("Формат"),
             file.and_then(|file| file.path.rsplit('.').next())
                 .map(|extension| extension.to_uppercase())
                 .unwrap_or_default(),
@@ -2219,28 +2267,28 @@ fn file_rows(track: &Track, theme: &Theme) -> Vec<AnyElement> {
         )
         .into_any_element(),
         tag_row(
-            "Битрейт",
-            file.map(|file| format!("{} кбит/с", file.bitrate_kbps))
+            t("Битрейт"),
+            file.map(|file| metamus_i18n::fill(t("{} кбит/с"), &[("0", &(file.bitrate_kbps))]))
                 .unwrap_or_default(),
             theme,
         )
         .into_any_element(),
         tag_row(
-            "Частота",
+            t("Частота"),
             file.map(|file| file.sample_rate_label())
                 .unwrap_or_default(),
             theme,
         )
         .into_any_element(),
         tag_row(
-            "Каналы",
+            t("Каналы"),
             file.map(|file| file.channels_label().to_string())
                 .unwrap_or_default(),
             theme,
         )
         .into_any_element(),
         tag_row(
-            "Размер",
+            t("Размер"),
             file.map(|file| file.size_label()).unwrap_or_default(),
             theme,
         )
@@ -2387,14 +2435,14 @@ impl DiscogsDialog {
     /// запросе, а после ручной правки ищем только по видимым словам.
     fn submit_query(&mut self, cx: &mut Context<Self>) {
         if self.loading {
-            self.status = Some("Ищу в Discogs… дождитесь ответа".to_string());
+            self.status = Some(t("Ищу в Discogs… дождитесь ответа").to_string());
             cx.notify();
             return;
         }
         let text = self.query_input.read(cx).value().to_string();
         let (artist, title) = parse_query(&text);
         if artist.is_empty() && title.is_empty() {
-            self.status = Some("Введите запрос: исполнитель или название".to_string());
+            self.status = Some(t("Введите запрос: исполнитель или название").to_string());
             cx.notify();
             return;
         }
@@ -2486,9 +2534,9 @@ impl DiscogsDialog {
         self.details = None;
         self.selected = None;
         if self.results.is_empty() {
-            self.status = Some(format!(
-                "Ничего не найдено по запросу «{}»",
-                self.query_label()
+            self.status = Some(metamus_i18n::fill(
+                t("Ничего не найдено по запросу «{}»"),
+                &[("0", &(self.query_label()))],
             ));
             cx.notify();
             return;
@@ -2709,7 +2757,7 @@ impl DiscogsDialog {
             this.update(cx, |this, cx| {
                 this.images_loading = false;
                 if this.images.is_empty() {
-                    this.status = Some("Обложки релиза не удалось скачать".to_string());
+                    this.status = Some(t("Обложки релиза не удалось скачать").to_string());
                 }
                 cx.notify();
             })
@@ -2730,40 +2778,40 @@ impl DiscogsDialog {
     /// Записать только отмеченные поля релиза во все выделенные файлы.
     fn apply_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.read(cx).is_writing() {
-            self.status = Some("сохраняю…".to_string());
+            self.status = Some(t("сохраняю…").to_string());
             cx.notify();
             return;
         }
         if self.details.is_none() {
-            self.status = Some("Сначала выберите релиз".to_string());
+            self.status = Some(t("Сначала выберите релиз").to_string());
             cx.notify();
             return;
         }
         let fields = discogs_values_to_write(&self.fields);
         if fields.is_empty() {
-            self.status = Some("Не выбрано ни одного поля".to_string());
+            self.status = Some(t("Не выбрано ни одного поля").to_string());
             cx.notify();
             return;
         }
         let targets = self.targets(cx);
         if targets.is_empty() {
-            self.status = Some("Нет выделенных файлов".to_string());
+            self.status = Some(t("Нет выделенных файлов").to_string());
             cx.notify();
             return;
         }
         let started = self.model.update(cx, |model, cx| {
-            let started = model.begin_write("сохраняю…");
+            let started = model.begin_write(t("сохраняю…"));
             if started {
                 cx.notify();
             }
             started
         });
         if !started {
-            self.status = Some("сохраняю…".to_string());
+            self.status = Some(t("сохраняю…").to_string());
             cx.notify();
             return;
         }
-        self.status = Some("сохраняю…".to_string());
+        self.status = Some(t("сохраняю…").to_string());
 
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -2788,8 +2836,14 @@ impl DiscogsDialog {
                     model.finish_write(Some(detail.clone()));
                     cx.notify();
                 });
-                this.status = Some(format!("теги: {detail}"));
-                window.push_notification(format!("Discogs: теги: {detail}"), cx);
+                this.status = Some(metamus_i18n::fill(
+                    t("теги: {detail}"),
+                    &[("detail", &(detail))],
+                ));
+                window.push_notification(
+                    metamus_i18n::fill(t("Discogs: теги: {detail}"), &[("detail", &(detail))]),
+                    cx,
+                );
                 cx.notify();
                 if close_dialog_after_apply(settings::close_discogs_after_apply(), written) {
                     window.remove_window();
@@ -2803,7 +2857,7 @@ impl DiscogsDialog {
     /// Поставить выбранную пользователем обложку всем выделенным файлам.
     fn apply_cover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.read(cx).is_writing() {
-            self.status = Some("сохраняю…".to_string());
+            self.status = Some(t("сохраняю…").to_string());
             cx.notify();
             return;
         }
@@ -2812,30 +2866,30 @@ impl DiscogsDialog {
             .and_then(|index| self.images.get(index))
             .cloned()
         else {
-            self.status = Some("Сначала выберите обложку".to_string());
+            self.status = Some(t("Сначала выберите обложку").to_string());
             cx.notify();
             return;
         };
         let cover = image.cover;
         let targets = self.targets(cx);
         if targets.is_empty() {
-            self.status = Some("Нет выделенных файлов".to_string());
+            self.status = Some(t("Нет выделенных файлов").to_string());
             cx.notify();
             return;
         }
         let started = self.model.update(cx, |model, cx| {
-            let started = model.begin_write("сохраняю…");
+            let started = model.begin_write(t("сохраняю…"));
             if started {
                 cx.notify();
             }
             started
         });
         if !started {
-            self.status = Some("сохраняю…".to_string());
+            self.status = Some(t("сохраняю…").to_string());
             cx.notify();
             return;
         }
-        self.status = Some("сохраняю…".to_string());
+        self.status = Some(t("сохраняю…").to_string());
 
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -2860,8 +2914,14 @@ impl DiscogsDialog {
                     model.finish_write(Some(detail.clone()));
                     cx.notify();
                 });
-                this.status = Some(format!("обложка: {detail}"));
-                window.push_notification(format!("Discogs: обложка: {detail}"), cx);
+                this.status = Some(metamus_i18n::fill(
+                    t("обложка: {detail}"),
+                    &[("detail", &(detail))],
+                ));
+                window.push_notification(
+                    metamus_i18n::fill(t("Discogs: обложка: {detail}"), &[("detail", &(detail))]),
+                    cx,
+                );
                 cx.notify();
                 if close_dialog_after_apply(settings::close_discogs_after_apply(), written) {
                     window.remove_window();
@@ -2929,7 +2989,13 @@ impl DiscogsDialog {
             return;
         };
         if let Err(error) = Command::new("qlmanage").arg("-p").arg(&image.path).spawn() {
-            window.push_notification(format!("не удалось открыть Quick Look: {error}"), cx);
+            window.push_notification(
+                metamus_i18n::fill(
+                    t("не удалось открыть Quick Look: {error}"),
+                    &[("error", &(error))],
+                ),
+                cx,
+            );
         }
     }
 
@@ -2938,7 +3004,7 @@ impl DiscogsDialog {
         let mut filters = h_flex().gap_1().flex_wrap().items_center();
         filters = filters.child(chip(
             gpui::ElementId::Name("discogs-filter-all".into()),
-            "Все".to_string(),
+            t("Все").to_string(),
             self.format_filter.is_none(),
             cx.listener(|this, _, _, cx| this.set_format_filter(None, cx)),
             cx,
@@ -2956,9 +3022,12 @@ impl DiscogsDialog {
         }
 
         let count = if self.format_filter.is_some() {
-            format!("найдено {} из {}", visible.len(), self.results.len())
+            metamus_i18n::fill(
+                t("найдено {} из {}"),
+                &[("0", &(visible.len())), ("1", &(self.results.len()))],
+            )
         } else {
-            format!("найдено {}", visible.len())
+            metamus_i18n::fill(t("найдено {}"), &[("0", &(visible.len()))])
         };
 
         let mut rows = v_flex().gap_1();
@@ -2979,14 +3048,14 @@ impl DiscogsDialog {
                                 .whitespace_normal()
                                 .text_size(px(11.))
                                 .text_color(theme.muted_foreground)
-                                .child(format!(
-                                    "По запросу «{}» ничего не найдено",
-                                    self.query_label()
+                                .child(metamus_i18n::fill(
+                                    t("По запросу «{}» ничего не найдено"),
+                                    &[("0", &(self.query_label()))],
                                 )),
                         )
                         .child(secondary_button(
                             "discogs-edit-query",
-                            "Изменить запрос",
+                            t("Изменить запрос"),
                             true,
                             cx.listener(|this, _, window, cx| this.focus_query(window, cx)),
                             cx,
@@ -2999,7 +3068,7 @@ impl DiscogsDialog {
                         .text_center()
                         .text_size(px(11.))
                         .text_color(theme.muted_foreground)
-                        .child("Ничего не подходит под фильтр формата"),
+                        .child(t("Ничего не подходит под фильтр формата")),
                 );
             }
         }
@@ -3152,7 +3221,7 @@ impl DiscogsDialog {
                 .text_center()
                 .text_size(px(11.))
                 .text_color(theme.muted_foreground)
-                .child("Читаю релиз…")
+                .child(t("Читаю релиз…"))
                 .into_any_element();
         }
         let Some(details) = self.details.as_ref() else {
@@ -3165,7 +3234,7 @@ impl DiscogsDialog {
                 .text_center()
                 .text_size(px(11.))
                 .text_color(theme.muted_foreground)
-                .child("Выберите релиз слева")
+                .child(t("Выберите релиз слева"))
                 .into_any_element();
         };
 
@@ -3185,7 +3254,7 @@ impl DiscogsDialog {
                     .cursor_pointer()
                     .hover(|style| style.opacity(0.92))
                     .tooltip(|window, cx| {
-                        Tooltip::new("Открыть в быстром просмотре").build(window, cx)
+                        Tooltip::new(t("Открыть в быстром просмотре")).build(window, cx)
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.open_in_preview(window, cx)))
                     .child(
@@ -3217,7 +3286,7 @@ impl DiscogsDialog {
                 .justify_center()
                 .text_size(px(10.5))
                 .text_color(theme.muted_foreground)
-                .child("Загружаю обложки…")
+                .child(t("Загружаю обложки…"))
                 .into_any_element(),
             None => div()
                 .flex_none()
@@ -3228,7 +3297,7 @@ impl DiscogsDialog {
                 .justify_center()
                 .text_size(px(10.5))
                 .text_color(theme.muted_foreground)
-                .child("Нет обложки")
+                .child(t("Нет обложки"))
                 .into_any_element(),
         };
 
@@ -3348,10 +3417,12 @@ impl DiscogsDialog {
                 div()
                     .text_size(px(10.5))
                     .text_color(theme.muted_foreground)
-                    .child(format!(
-                        "треклист · {} {}",
-                        details.track_total(),
-                        tracks_word(details.track_total() as usize)
+                    .child(metamus_i18n::fill(
+                        t("треклист · {} {}"),
+                        &[
+                            ("0", &(details.track_total())),
+                            ("1", &(tracks_word(details.track_total() as usize))),
+                        ],
                     )),
             )
             .child(tracklist);
@@ -3442,13 +3513,16 @@ impl DiscogsDialog {
                                     .whitespace_normal()
                                     .text_size(px(10.5))
                                     .text_color(theme.muted_foreground)
-                                    .child(format!(
-                                        "сейчас: {}",
-                                        if choice.current.trim().is_empty() {
-                                            "—"
-                                        } else {
-                                            choice.current.as_str()
-                                        }
+                                    .child(metamus_i18n::fill(
+                                        t("сейчас: {}"),
+                                        &[(
+                                            "0",
+                                            &(if choice.current.trim().is_empty() {
+                                                "—"
+                                            } else {
+                                                choice.current.as_str()
+                                            }),
+                                        )],
                                     )),
                             ),
                     ),
@@ -3466,13 +3540,16 @@ impl DiscogsDialog {
                 div()
                     .text_size(px(10.5))
                     .text_color(theme.muted_foreground)
-                    .child(format!("поля Discogs · отмечено {checked}")),
+                    .child(metamus_i18n::fill(
+                        t("поля Discogs · отмечено {checked}"),
+                        &[("checked", &(checked))],
+                    )),
             )
             .child(
                 div()
                     .text_size(px(10.))
                     .text_color(theme.muted_foreground)
-                    .child("Текущие значения — по первому выделенному"),
+                    .child(t("Текущие значения — по первому выделенному")),
             )
             .child(
                 h_flex()
@@ -3517,7 +3594,7 @@ impl Render for DiscogsDialog {
                         .flex_none()
                         .text_size(px(11.))
                         .text_color(theme.muted_foreground)
-                        .child("Поиск"),
+                        .child(t("Поиск")),
                 )
                 .child(
                     div()
@@ -3542,7 +3619,7 @@ impl Render for DiscogsDialog {
                 )
                 .child(secondary_button(
                     "discogs-search",
-                    "Найти",
+                    t("Найти"),
                     !self.loading,
                     cx.listener(|this, _, _window, cx| this.submit_query(cx)),
                     cx,
@@ -3563,7 +3640,7 @@ impl Render for DiscogsDialog {
                     )
                     .child(secondary_button(
                         "discogs-retry",
-                        "Повторить",
+                        t("Повторить"),
                         true,
                         cx.listener(|this, _, _, cx| this.start(cx)),
                         cx,
@@ -3577,7 +3654,7 @@ impl Render for DiscogsDialog {
                     .text_center()
                     .text_size(px(11.))
                     .text_color(theme.muted_foreground)
-                    .child("Ищу в Discogs…"),
+                    .child(t("Ищу в Discogs…")),
             );
         } else {
             body = body.child(
@@ -3627,14 +3704,17 @@ impl Render for DiscogsDialog {
                 [
                     secondary_button(
                         "discogs-apply-cover",
-                        "Поставить обложку",
+                        t("Поставить обложку"),
                         can_cover,
                         cx.listener(|this, _, window, cx| this.apply_cover(window, cx)),
                         cx,
                     ),
                     primary_button(
                         "discogs-apply-tags",
-                        format!("Применить выбранные ({checked})"),
+                        metamus_i18n::fill(
+                            t("Применить выбранные ({checked})"),
+                            &[("checked", &(checked))],
+                        ),
                         can_tags,
                         cx.listener(|this, _, window, cx| this.apply_tags(window, cx)),
                         cx,
@@ -4020,7 +4100,7 @@ impl CoverOptionsDialog {
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.read(cx).is_writing() {
-            self.status = Some("сохраняю…".to_string());
+            self.status = Some(t("сохраняю…").to_string());
             cx.notify();
             return;
         }
@@ -4034,23 +4114,23 @@ impl CoverOptionsDialog {
                 .collect::<Vec<_>>()
         };
         if targets.is_empty() {
-            self.status = Some("Нет выделенных файлов".to_string());
+            self.status = Some(t("Нет выделенных файлов").to_string());
             cx.notify();
             return;
         }
         let started = self.model.update(cx, |model, cx| {
-            let started = model.begin_write("сохраняю…");
+            let started = model.begin_write(t("сохраняю…"));
             if started {
                 cx.notify();
             }
             started
         });
         if !started {
-            self.status = Some("сохраняю…".to_string());
+            self.status = Some(t("сохраняю…").to_string());
             cx.notify();
             return;
         }
-        self.status = Some("сохраняю…".to_string());
+        self.status = Some(t("сохраняю…").to_string());
 
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
@@ -4076,7 +4156,10 @@ impl CoverOptionsDialog {
                     cx.notify();
                 });
                 this.status = Some(detail.clone());
-                window.push_notification(format!("обложка: {detail}"), cx);
+                window.push_notification(
+                    metamus_i18n::fill(t("обложка: {detail}"), &[("detail", &(detail))]),
+                    cx,
+                );
                 if done > 0 {
                     // Перечитываем первую обложку: предпросмотр показывает уже новое.
                     this.load(cx);
@@ -4095,7 +4178,7 @@ impl CoverOptionsDialog {
             .text_color(theme.muted_foreground);
 
         if self.loading {
-            return block.child("Читаю текущую обложку…").into_any_element();
+            return block.child(t("Читаю текущую обложку…")).into_any_element();
         }
         if let Some(error) = &self.preview_error {
             return block
@@ -4105,7 +4188,7 @@ impl CoverOptionsDialog {
         }
         let Some(source) = self.source.as_ref() else {
             return block
-                .child("У первого выделенного трека нет обложки")
+                .child(t("У первого выделенного трека нет обложки"))
                 .into_any_element();
         };
 
@@ -4116,21 +4199,26 @@ impl CoverOptionsDialog {
             cover_weight_label(source.data.len())
         );
         let after = if self.estimating {
-            "после: считаю…".to_string()
+            t("после: считаю…").to_string()
         } else if let Some(after) = self.after.as_ref() {
-            format!(
-                "после {}×{} · ~{}",
-                after.width,
-                after.height,
-                cover_weight_label(after.data.len())
+            metamus_i18n::fill(
+                t("после {}×{} · ~{}"),
+                &[
+                    ("0", &(after.width)),
+                    ("1", &(after.height)),
+                    ("2", &(cover_weight_label(after.data.len()))),
+                ],
             )
         } else {
-            "после: без изменений".to_string()
+            t("после: без изменений").to_string()
         };
-        block = block.child(format!("сейчас {current} → {after}"));
+        block = block.child(metamus_i18n::fill(
+            t("сейчас {current} → {after}"),
+            &[("current", &(current)), ("after", &(after))],
+        ));
         block
             .when(self.selected > 1, |column| {
-                column.child("Оценка — по первому выделенному, применю ко всем")
+                column.child(t("Оценка — по первому выделенному, применю ко всем"))
             })
             .into_any_element()
     }
@@ -4180,17 +4268,19 @@ impl Render for CoverOptionsDialog {
                         div()
                             .text_size(px(10.5))
                             .text_color(theme.muted_foreground)
-                            .child(format!(
-                                "выбрано {} {}",
-                                self.selected,
-                                tracks_word(self.selected)
+                            .child(metamus_i18n::fill(
+                                t("выбрано {} {}"),
+                                &[
+                                    ("0", &(self.selected)),
+                                    ("1", &(tracks_word(self.selected))),
+                                ],
                             )),
                     )
                     .child(
                         div()
                             .text_size(px(10.5))
                             .text_color(theme.muted_foreground)
-                            .child("Оценка по первому выделенному"),
+                            .child(t("Оценка по первому выделенному")),
                     ),
             )
             .child(sides)
@@ -4201,14 +4291,14 @@ impl Render for CoverOptionsDialog {
                         div()
                             .text_size(px(10.5))
                             .text_color(theme.muted_foreground)
-                            .child("качество JPEG"),
+                            .child(t("качество JPEG")),
                     )
                     .children(quality_row)
                     .child(
                         div()
                             .text_size(px(10.5))
                             .text_color(theme.muted_foreground)
-                            .child("качество влияет только на JPEG"),
+                            .child(t("качество влияет только на JPEG")),
                     ),
             )
             .child(
@@ -4228,13 +4318,13 @@ impl Render for CoverOptionsDialog {
                                 div()
                                     .text_size(px(11.))
                                     .text_color(theme.foreground)
-                                    .child("обрезать по центру до квадрата"),
+                                    .child(t("обрезать по центру до квадрата")),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.))
                                     .text_color(theme.muted_foreground)
-                                    .child("если картинка не квадратная, края обрежутся"),
+                                    .child(t("если картинка не квадратная, края обрежутся")),
                             ),
                     ),
             )
@@ -4251,14 +4341,14 @@ impl Render for CoverOptionsDialog {
                 [
                     secondary_button(
                         "cover-options-cancel",
-                        "Отмена",
+                        t("Отмена"),
                         true,
                         cx.listener(|_this, _, window, cx| window.close_dialog(cx)),
                         cx,
                     ),
                     primary_button(
                         "cover-options-apply",
-                        "Применить",
+                        t("Применить"),
                         self.selected > 0 && !self.model.read(cx).is_writing(),
                         cx.listener(|this, _, window, cx| this.apply(window, cx)),
                         cx,
@@ -4270,9 +4360,13 @@ impl Render for CoverOptionsDialog {
 
 fn cover_weight_label(bytes: usize) -> String {
     if bytes >= 1024 * 1024 {
-        format!("{:.1} МБ", bytes as f64 / (1024. * 1024.)).replace('.', ",")
+        format!("{:.1} {}", bytes as f64 / (1024. * 1024.), t("МБ"))
+            .replace('.', metamus_i18n::decimal_separator())
     } else {
-        format!("{} КБ", (bytes as f64 / 1024.).round().max(1.) as u64)
+        metamus_i18n::fill(
+            t("{} КБ"),
+            &[("0", &((bytes as f64 / 1024.).round().max(1.) as u64))],
+        )
     }
 }
 

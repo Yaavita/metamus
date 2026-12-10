@@ -6,6 +6,7 @@
 //! проверяют тесты без UI.
 
 use gpui::{Menu, MenuItem};
+use metamus_i18n::t;
 
 use crate::actions;
 use crate::model::HistoryEntry;
@@ -39,7 +40,7 @@ pub fn history_menu(history: &[HistoryEntry]) -> Vec<HistoryMenuEntry> {
             HistoryMenuEntry {
                 index,
                 title: if index == last {
-                    format!("{label} — текущее")
+                    metamus_i18n::fill(t("{label} — текущее"), &[("label", &(label))])
                 } else {
                     label
                 },
@@ -60,13 +61,13 @@ pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
             })
             .collect();
         history_items.push(MenuItem::submenu(Menu {
-            name: "Последние действия".into(),
+            name: t("Последние действия").into(),
             items: entries,
         }));
         history_items.push(MenuItem::separator());
     }
     history_items.push(MenuItem::action(
-        "Отменить последнее действие",
+        t("Отменить последнее действие"),
         actions::UndoLast,
     ));
 
@@ -74,43 +75,64 @@ pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
         Menu {
             name: "Metamus".into(),
             items: vec![
-                MenuItem::action("Настройки…", actions::OpenSettings),
-                MenuItem::action("Закрыть окно", actions::CloseWindow),
+                MenuItem::action(t("Настройки…"), actions::OpenSettings),
+                language_menu(),
+                MenuItem::action(t("Закрыть окно"), actions::CloseWindow),
                 MenuItem::separator(),
-                MenuItem::action("Завершить Metamus", actions::Quit),
+                MenuItem::action(t("Завершить Metamus"), actions::Quit),
             ],
         },
         Menu {
-            name: "Файл".into(),
-            items: vec![MenuItem::action("Открыть папку…", actions::OpenFolder)],
+            name: t("Файл").into(),
+            items: vec![MenuItem::action(t("Открыть папку…"), actions::OpenFolder)],
         },
         Menu {
-            name: "Панели".into(),
+            name: t("Панели").into(),
             items: vec![
-                MenuItem::action("Мета", actions::ShowMeta),
-                MenuItem::action("Текст", actions::ShowLyrics),
-                MenuItem::action("Спектр", actions::ShowSpectrum),
-                MenuItem::action("Риппинг", actions::ShowRipping),
+                MenuItem::action(t("Мета"), actions::ShowMeta),
+                MenuItem::action(t("Текст"), actions::ShowLyrics),
+                MenuItem::action(t("Спектр"), actions::ShowSpectrum),
+                MenuItem::action(t("Риппинг"), actions::ShowRipping),
                 MenuItem::separator(),
-                MenuItem::action("Закрыть панель", actions::ClosePanel),
+                MenuItem::action(t("Закрыть панель"), actions::ClosePanel),
             ],
         },
         Menu {
-            name: "История действий".into(),
+            name: t("История действий").into(),
             items: history_items,
         },
         Menu {
-            name: "Инструменты".into(),
+            name: t("Инструменты").into(),
             items: vec![
-                MenuItem::action("Найти и заменить…", actions::FindReplace),
-                MenuItem::action("Переименовать по шаблону…", actions::RenameFiles),
-                MenuItem::action("Автонумерация…", actions::NumberTracks),
+                MenuItem::action(t("Найти и заменить…"), actions::FindReplace),
+                MenuItem::action(t("Переименовать по шаблону…"), actions::RenameFiles),
+                MenuItem::action(t("Автонумерация…"), actions::NumberTracks),
                 MenuItem::separator(),
-                MenuItem::action("Экспорт CSV…", actions::ExportCsv),
-                MenuItem::action("Импорт CSV…", actions::ImportCsv),
+                MenuItem::action(t("Экспорт CSV…"), actions::ExportCsv),
+                MenuItem::action(t("Импорт CSV…"), actions::ImportCsv),
             ],
         },
     ]
+}
+
+/// Подменю «Язык»: оба языка всегда, текущий отмечен галочкой.
+fn language_menu() -> MenuItem {
+    let current = metamus_i18n::lang();
+    let items = metamus_i18n::Lang::ALL
+        .into_iter()
+        .map(|lang| {
+            let title = if lang == current {
+                format!("✓ {}", lang.label())
+            } else {
+                lang.label().to_string()
+            };
+            MenuItem::action(title, actions::SetLanguage { lang })
+        })
+        .collect();
+    MenuItem::submenu(Menu {
+        name: t("Язык").into(),
+        items,
+    })
 }
 
 /// Ручное «…» по символам: на кириллице стандартный truncate опасен.

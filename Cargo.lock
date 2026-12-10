@@ -3454,6 +3454,7 @@ dependencies = [
  "gpui-component",
  "image",
  "metamus-core",
+ "metamus-i18n",
 ]
 
 [[package]]
@@ -3462,11 +3463,16 @@ version = "0.1.0"
 dependencies = [
  "image",
  "lofty",
+ "metamus-i18n",
  "rustfft",
  "serde_json",
  "symphonia",
  "ureq",
 ]
+
+[[package]]
+name = "metamus-i18n"
+version = "0.1.0"
 
 [[package]]
 name = "mime"

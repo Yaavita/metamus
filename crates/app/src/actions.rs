@@ -29,3 +29,10 @@ actions!(
 pub struct UndoHistoryAt {
     pub index: usize,
 }
+
+/// Переключить язык интерфейса из меню «Metamus → Язык».
+#[derive(Clone, PartialEq, Eq, Debug, Action)]
+#[action(namespace = metamus, no_json)]
+pub struct SetLanguage {
+    pub lang: metamus_i18n::Lang,
+}

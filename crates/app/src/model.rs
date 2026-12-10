@@ -3,6 +3,7 @@
 //! Панели и статус-строка читают его из одного места, поэтому выделение
 //! одинаково во всех модулях.
 
+use metamus_i18n::t;
 use std::path::PathBuf;
 
 use gpui::Context;
@@ -34,17 +35,17 @@ impl SortKey {
     pub fn label(self) -> &'static str {
         match self {
             Self::Number => "№",
-            Self::File => "Файл",
-            Self::Artist => "Артист",
-            Self::Title => "Название",
-            Self::Album => "Альбом",
-            Self::Year => "Год",
-            Self::TrackNumber => "Трек",
-            Self::Genre => "Жанр",
-            Self::Duration => "Длит.",
-            Self::Format => "Формат",
-            Self::Bitrate => "Битрейт",
-            Self::Size => "Размер",
+            Self::File => t("Файл"),
+            Self::Artist => t("Артист"),
+            Self::Title => t("Название"),
+            Self::Album => t("Альбом"),
+            Self::Year => t("Год"),
+            Self::TrackNumber => t("Трек"),
+            Self::Genre => t("Жанр"),
+            Self::Duration => t("Длит."),
+            Self::Format => t("Формат"),
+            Self::Bitrate => t("Битрейт"),
+            Self::Size => t("Размер"),
         }
     }
 }
@@ -148,15 +149,21 @@ impl UndoReport {
     /// Короткая строка для уведомления и статуса.
     pub fn summary(&self) -> String {
         let mut text = match self.actions.len() {
-            0 => "нечего отменять".to_string(),
-            1 => format!("отменено: {}", self.actions[0]),
-            count => format!("отменено действий: {count}"),
+            0 => t("нечего отменять").to_string(),
+            1 => metamus_i18n::fill(t("отменено: {}"), &[("0", &(self.actions[0]))]),
+            count => metamus_i18n::fill(t("отменено действий: {count}"), &[("count", &(count))]),
         };
         if self.restored > 0 {
-            text.push_str(&format!(" · восстановлено: {}", self.restored));
+            text.push_str(&metamus_i18n::fill(
+                t(" · восстановлено: {}"),
+                &[("0", &(self.restored))],
+            ));
         }
         if !self.errors.is_empty() {
-            text.push_str(&format!(" · ошибок: {}", self.errors.len()));
+            text.push_str(&metamus_i18n::fill(
+                t(" · ошибок: {}"),
+                &[("0", &(self.errors.len()))],
+            ));
         }
         text
     }
@@ -177,7 +184,14 @@ impl ProcessStatus {
         if self.total == 0 {
             format!("{}…", self.label)
         } else {
-            format!("{} {} из {}…", self.label, self.current, self.total)
+            metamus_i18n::fill(
+                t("{} {} из {}…"),
+                &[
+                    ("0", &(self.label)),
+                    ("1", &(self.current)),
+                    ("2", &(self.total)),
+                ],
+            )
         }
     }
 }
@@ -245,7 +259,7 @@ impl Library {
             if result.tracks.is_empty() && result.errors.is_empty() {
                 result.errors.push(ScanError {
                     path: first_path,
-                    message: "аудиофайлы не найдены".to_string(),
+                    message: t("аудиофайлы не найдены").to_string(),
                 });
             }
             this.update(cx, |model, cx| {
@@ -312,16 +326,16 @@ impl Library {
     /// её обрежет [`Self::finish_undo`], когда запись уже вернула старые теги.
     pub fn prepare_undo(&mut self, index: usize, only_last: bool) -> Result<UndoPlan, String> {
         if self.writing {
-            return Err("идёт запись — дождитесь её окончания".to_string());
+            return Err(t("идёт запись — дождитесь её окончания").to_string());
         }
         if index >= self.history.len() {
-            return Err("действие не найдено".to_string());
+            return Err(t("действие не найдено").to_string());
         }
         if only_last && index + 1 != self.history.len() {
-            return Err(
-                "отменить можно только последнее действие; для старых шагов — откат до выбранного"
-                    .to_string(),
-            );
+            return Err(t(
+                "отменить можно только последнее действие; для старых шагов — откат до выбранного",
+            )
+            .to_string());
         }
 
         let entries = self.history[index..]
@@ -330,7 +344,7 @@ impl Library {
             .map(|entry| (entry.label.clone(), entry.action.clone()))
             .collect();
         self.writing = true;
-        self.write_status = Some("отменяю…".to_string());
+        self.write_status = Some(t("отменяю…").to_string());
         Ok(UndoPlan { index, entries })
     }
 
@@ -422,7 +436,7 @@ impl Library {
 
     /// Записать обложки и сохранить итог пачки в истории.
     pub fn record_cover_write_with_detail(&mut self, undo: CoverUndo, detail: Option<String>) {
-        let label = format!("Обложка · {} шт.", undo.items.len());
+        let label = metamus_i18n::fill(t("Обложка · {} шт."), &[("0", &(undo.items.len()))]);
         self.push_history_entry(HistoryAction::Cover(undo), label, detail);
     }
 
@@ -432,7 +446,7 @@ impl Library {
         if items.is_empty() {
             return;
         }
-        let label = format!("Переименование · {} шт.", items.len());
+        let label = metamus_i18n::fill(t("Переименование · {} шт."), &[("0", &(items.len()))]);
         self.push_history_entry(HistoryAction::Rename(items), label, None);
     }
 
@@ -688,7 +702,7 @@ impl Library {
 /// Подпись записи: сколько файлов и какие поля затронуты.
 fn write_label(items: &[UndoItem]) -> String {
     if items.is_empty() {
-        return "Теги · 0 шт.".to_string();
+        return t("Теги · 0 шт.").to_string();
     }
     let mut fields: Vec<&str> = items.iter().map(|item| item.field.label()).collect();
     fields.sort_unstable();
@@ -700,9 +714,15 @@ fn write_label(items: &[UndoItem]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     if fields.len() > 3 {
-        format!("Теги · {} шт. · {shown}, …", items.len())
+        metamus_i18n::fill(
+            t("Теги · {} шт. · {shown}, …"),
+            &[("0", &(items.len())), ("shown", &(shown))],
+        )
     } else {
-        format!("Теги · {} шт. · {shown}", items.len())
+        metamus_i18n::fill(
+            t("Теги · {} шт. · {shown}"),
+            &[("0", &(items.len())), ("shown", &(shown))],
+        )
     }
 }
 

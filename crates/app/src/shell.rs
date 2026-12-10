@@ -1,6 +1,7 @@
 //! Окно: таблица слева, открытая панель модуля — колонкой справа,
 //! переключатель панелей — иконками в нижней строке, как в Zed.
 
+use metamus_i18n::t;
 use std::path::PathBuf;
 
 use gpui::{div, prelude::*, px, Context, Entity, ExternalPaths, Render, Window};
@@ -100,6 +101,13 @@ impl Shell {
         cx.notify();
     }
 
+    /// Пересобрать строку меню (смена языка или истории действий).
+    pub fn rebuild_menus(&mut self, cx: &mut Context<Self>) {
+        let menus = crate::menus::build(self.model.read(cx).history());
+        self.menu_history_revision = self.model.read(cx).history_revision();
+        cx.set_menus(menus);
+    }
+
     /// Открыть панель по номеру (⌘1…⌘4).
     pub fn show_module(&mut self, module: Module, cx: &mut Context<Self>) {
         self.shown = Some(module);
@@ -161,7 +169,7 @@ impl Shell {
     /// «Отменить последнее действие» из меню: индекс берём на момент клика.
     pub fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.model.read(cx).history_len().checked_sub(1) else {
-            window.push_notification("История пуста", cx);
+            window.push_notification(t("История пуста"), cx);
             return;
         };
         self.undo_history(index, window, cx);
@@ -226,7 +234,7 @@ impl Shell {
                 lines.push(format!("{} — {}", error.path.display(), error.message));
             }
             if errors > 6 {
-                lines.push(format!("…и ещё {}", errors - 6));
+                lines.push(metamus_i18n::fill(t("…и ещё {}"), &[("0", &(errors - 6))]));
             }
             Some(lines.join("\n"))
         } else {
@@ -234,11 +242,14 @@ impl Shell {
         };
 
         let left = if loading {
-            "Читаю файлы…".to_string()
+            t("Читаю файлы…").to_string()
         } else if total == 0 {
-            "нет файлов".to_string()
+            t("нет файлов").to_string()
         } else {
-            format!("{count} из {total} выбрано")
+            metamus_i18n::fill(
+                t("{count} из {total} выбрано"),
+                &[("count", &(count)), ("total", &(total))],
+            )
         };
 
         let stats = if count > 0 {
@@ -317,7 +328,10 @@ impl Shell {
                             this.errors_open = !this.errors_open;
                             cx.notify();
                         }))
-                        .child(format!("⚠ не прочитано: {errors}")),
+                        .child(metamus_i18n::fill(
+                            t("⚠ не прочитано: {errors}"),
+                            &[("errors", &(errors))],
+                        )),
                 )
             })
             .into_any_element();
@@ -356,13 +370,13 @@ fn tracks_word(count: usize) -> &'static str {
     let last_two = count % 100;
     let last = count % 10;
     if (11..=14).contains(&last_two) {
-        "треков"
+        t("треков")
     } else if last == 1 {
-        "трек"
+        t("трек")
     } else if (2..=4).contains(&last) {
-        "трека"
+        t("трека")
     } else {
-        "треков"
+        t("треков")
     }
 }
 
@@ -398,7 +412,7 @@ impl Render for Shell {
             }
         }
         let context = if total == 0 {
-            "нет списка".to_string()
+            t("нет списка").to_string()
         } else {
             let shown = formats.into_iter().take(3).collect::<Vec<_>>().join(", ");
             format!("{total} {} · {shown}", tracks_word(total))
@@ -498,7 +512,7 @@ impl Render for Shell {
                                     div()
                                         .text_size(px(11.))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child("Не прочитано"),
+                                        .child(t("Не прочитано")),
                                 )
                                 .child(close_button(
                                     "errors-close",

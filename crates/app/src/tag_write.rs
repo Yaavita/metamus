@@ -6,6 +6,7 @@
 //! Отмена и атомарность остаются прежними: одна запись — один `write_field`
 //! или `write_cover`, с сохранённым прежним значением для журнала.
 
+use metamus_i18n::t;
 use std::path::PathBuf;
 
 use metamus_core::{
@@ -58,12 +59,17 @@ impl BatchReport {
 
     /// Короткая строка для статус-бара и подписи в истории.
     pub fn status(&self) -> String {
-        let mut text = format!("записано {}, пропущено {}", self.written, self.skipped);
+        let mut text = metamus_i18n::fill(
+            t("записано {}, пропущено {}"),
+            &[("0", &(self.written)), ("1", &(self.skipped))],
+        );
         if !self.failures.is_empty() {
-            text.push_str(&format!(
-                ", не удалось {}: {}",
-                self.failures.len(),
-                self.failed_tracks(3)
+            text.push_str(&metamus_i18n::fill(
+                t(", не удалось {}: {}"),
+                &[
+                    ("0", &(self.failures.len())),
+                    ("1", &(self.failed_tracks(3))),
+                ],
             ));
         }
         text
@@ -79,7 +85,7 @@ impl BatchReport {
         if names.len() > limit {
             let rest = names.len() - limit;
             names.truncate(limit);
-            names.push(format!("…и ещё {rest}"));
+            names.push(metamus_i18n::fill(t("…и ещё {rest}"), &[("rest", &(rest))]));
         }
         names.join(", ")
     }
@@ -145,7 +151,7 @@ pub fn write_tag_value(
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                format!("не записано: {error}"),
+                metamus_i18n::fill(t("не записано: {error}"), &[("error", &(error))]),
             )),
         }
     }
@@ -229,7 +235,7 @@ pub fn apply_cover(targets: &[(TrackId, PathBuf)], cover: &Cover) -> CoverOutcom
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                format!("не записано: {error}"),
+                metamus_i18n::fill(t("не записано: {error}"), &[("error", &(error))]),
             )),
         }
     }
@@ -256,7 +262,7 @@ pub fn remove_covers(targets: &[(TrackId, PathBuf)]) -> CoverOutcome {
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                format!("не изменено: {error}"),
+                metamus_i18n::fill(t("не изменено: {error}"), &[("error", &(error))]),
             )),
         }
     }
@@ -279,7 +285,7 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
                 outcome.report.failures.push(WriteFailure::new(
                     *track,
                     path,
-                    format!("не прочитано: {error}"),
+                    metamus_i18n::fill(t("не прочитано: {error}"), &[("error", &(error))]),
                 ));
                 continue;
             }
@@ -294,7 +300,7 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
                 outcome.report.failures.push(WriteFailure::new(
                     *track,
                     path,
-                    format!("не обработано: {error}"),
+                    metamus_i18n::fill(t("не обработано: {error}"), &[("error", &(error))]),
                 ));
                 continue;
             }
@@ -312,7 +318,7 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
             Err(error) => outcome.report.failures.push(WriteFailure::new(
                 *track,
                 path,
-                format!("не записано: {error}"),
+                metamus_i18n::fill(t("не записано: {error}"), &[("error", &(error))]),
             )),
         }
     }
@@ -389,7 +395,10 @@ fn push_updated(
         Err(error) => report.failures.push(WriteFailure::new(
             track,
             path,
-            format!("записано, но не перечитано: {error}"),
+            metamus_i18n::fill(
+                t("записано, но не перечитано: {error}"),
+                &[("error", &(error))],
+            ),
         )),
     }
 }

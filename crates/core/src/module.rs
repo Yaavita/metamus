@@ -1,5 +1,7 @@
 //! Модуль панели: то, что переключается вкладками.
 
+use metamus_i18n::t;
+
 /// Модуль правой панели. Порядок в [`MODULE_TABS`] — порядок вкладок в окне.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Module {
@@ -22,10 +24,10 @@ impl Module {
     /// Подпись на вкладке.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Meta => "Мета",
-            Self::Spectrum => "Спектр",
-            Self::Lyrics => "Текст",
-            Self::Ripping => "Риппинг",
+            Self::Meta => t("Мета"),
+            Self::Spectrum => t("Спектр"),
+            Self::Lyrics => t("Текст"),
+            Self::Ripping => t("Риппинг"),
         }
     }
 }

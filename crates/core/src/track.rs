@@ -4,6 +4,7 @@
 //! будет заполнять `lofty` из реальных файлов, поэтому тип заранее похож на
 //! то, что читается из тегов и из самого файла.
 
+use metamus_i18n::t;
 use std::fmt;
 
 use crate::{AudioFormat, TagField};
@@ -65,15 +66,15 @@ impl FileInfo {
             return "—".to_string();
         }
         let khz = self.sample_rate_hz as f64 / 1000.;
-        format!("{khz:.1} кГц").replace('.', ",")
+        format!("{khz:.1} {}", t("кГц")).replace('.', metamus_i18n::decimal_separator())
     }
 
     /// Каналы словами — так понятнее, чем число.
     pub fn channels_label(&self) -> &'static str {
         match self.channels {
-            1 => "моно",
-            2 => "стерео",
-            _ => "многоканальный",
+            1 => t("моно"),
+            2 => t("стерео"),
+            _ => t("многоканальный"),
         }
     }
 }
@@ -86,7 +87,7 @@ pub fn format_duration(seconds: u32) -> String {
 /// Размер в мебибайтах с запятой: `38,4 МБ`.
 pub fn format_size(bytes: u64) -> String {
     let mib = bytes as f64 / (1024. * 1024.);
-    format!("{mib:.1} МБ").replace('.', ",")
+    format!("{mib:.1} {}", t("МБ")).replace('.', metamus_i18n::decimal_separator())
 }
 
 /// Трек: то, что показывает список и панели модулей.

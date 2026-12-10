@@ -7,6 +7,8 @@ description = "metamus desktop window shell (GPUI)."
 
 [dependencies]
 metamus-core = { path = "../core" }
+# Общая таблица переводов: строки меню и панелей берутся из одного места с ядром.
+metamus-i18n = { path = "../i18n" }
 # runtime_shaders: на этой машине нет полного Xcode с компилятором Metal
 # (`xcrun: unable to find utility "metal"`), поэтому шейдеры GPUI собираются
 # не при сборке, а при старте приложения. Тяжелее старт — зато сборка идёт.
