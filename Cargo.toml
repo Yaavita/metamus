@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/app"]
+
+[workspace.package]
+description = "Music library workbench: tags, covers, spectrum, lyrics and ripping in one window"
+license = "Unlicense"
+repository = "https://github.com/Yaavita/metamus"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"

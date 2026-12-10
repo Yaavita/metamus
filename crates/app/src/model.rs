@@ -1,0 +1,917 @@
+//! Общее состояние окна: треки, сортировка и выделение.
+//!
+//! Панели и статус-строка читают его из одного места, поэтому выделение
+//! одинаково во всех модулях.
+
+use std::path::PathBuf;
+
+use gpui::Context;
+
+use metamus_core::{
+    scan_paths, Cover, RenameDone, ScanError, ScanResult, TagField, Track, TrackId,
+};
+
+use crate::selection::{ClickKind, Selection};
+
+/// По какому столбцу отсортирована таблица.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    Number,
+    File,
+    Artist,
+    Title,
+    Album,
+    Year,
+    TrackNumber,
+    Genre,
+    Duration,
+    Format,
+    Bitrate,
+    Size,
+}
+
+impl SortKey {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Number => "№",
+            Self::File => "Файл",
+            Self::Artist => "Артист",
+            Self::Title => "Название",
+            Self::Album => "Альбом",
+            Self::Year => "Год",
+            Self::TrackNumber => "Трек",
+            Self::Genre => "Жанр",
+            Self::Duration => "Длит.",
+            Self::Format => "Формат",
+            Self::Bitrate => "Битрейт",
+            Self::Size => "Размер",
+        }
+    }
+}
+
+/// Одна запись в файл, которую можно отменить: поле, путь и прежнее значение.
+#[derive(Debug, Clone)]
+pub struct UndoItem {
+    pub track: TrackId,
+    pub path: PathBuf,
+    pub field: TagField,
+    pub previous: Option<String>,
+}
+
+/// Последняя операция записи. Пиксель может задеть несколько файлов сразу,
+/// поэтому отменяется вся пачка.
+#[derive(Debug, Clone)]
+pub struct WriteUndo {
+    pub items: Vec<UndoItem>,
+}
+
+impl WriteUndo {
+    #[allow(dead_code)] // совместимость: панели пишут через `_with_detail`
+    pub fn single(item: UndoItem) -> Self {
+        Self { items: vec![item] }
+    }
+}
+
+/// Обложка файла до операции — её можно вернуть.
+#[derive(Debug, Clone)]
+pub struct CoverUndoItem {
+    pub track: TrackId,
+    pub path: PathBuf,
+    /// `None` — до операции обложки не было; отмена её удалит.
+    pub previous: Option<Cover>,
+}
+
+/// Последняя операция с обложками: уменьшение или удаление пачкой.
+#[derive(Debug, Clone)]
+pub struct CoverUndo {
+    pub items: Vec<CoverUndoItem>,
+}
+
+/// Что именно можно откатить в одном шаге истории.
+#[derive(Debug, Clone)]
+pub enum HistoryAction {
+    Write(WriteUndo),
+    Cover(CoverUndo),
+    Rename(Vec<RenameDone>),
+}
+
+/// Одно действие в истории: снимок для отката, подпись и время.
+///
+/// Снимок хранится целиком, поэтому откат старых шагов не зависит от того,
+/// что сейчас выделено в таблице.
+#[derive(Debug, Clone)]
+pub struct HistoryEntry {
+    pub action: HistoryAction,
+    pub label: String,
+    /// Подробности пачки: сколько записано/не удалось и какие треки.
+    pub detail: Option<String>,
+}
+
+impl HistoryEntry {
+    fn new(action: HistoryAction, label: String, detail: Option<String>) -> Self {
+        Self {
+            action,
+            label,
+            detail,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+}
+
+/// Итог отката: какие действия отменены, сколько записей восстановлено
+/// и что не удалось.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UndoReport {
+    /// Подписи отменённых действий, от нового к старому.
+    pub actions: Vec<String>,
+    /// Сколько полей/обложек/файлов удалось вернуть.
+    pub restored: usize,
+    pub errors: Vec<String>,
+}
+
+/// Снимок истории для фонового отката: действия от нового к старому.
+#[derive(Debug, Clone)]
+pub struct UndoPlan {
+    /// Индекс, до которого история обрежется после успешного/неуспешного отката.
+    pub index: usize,
+    pub entries: Vec<(String, HistoryAction)>,
+}
+
+impl UndoReport {
+    /// Короткая строка для уведомления и статуса.
+    pub fn summary(&self) -> String {
+        let mut text = match self.actions.len() {
+            0 => "нечего отменять".to_string(),
+            1 => format!("отменено: {}", self.actions[0]),
+            count => format!("отменено действий: {count}"),
+        };
+        if self.restored > 0 {
+            text.push_str(&format!(" · восстановлено: {}", self.restored));
+        }
+        if !self.errors.is_empty() {
+            text.push_str(&format!(" · ошибок: {}", self.errors.len()));
+        }
+        text
+    }
+}
+
+/// Долгий процесс, который виден в строке состояния независимо от панели.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessStatus {
+    pub label: String,
+    pub current: usize,
+    pub total: usize,
+}
+
+impl ProcessStatus {
+    /// Текст для строки состояния: «ищу текст 3 из 12…», а без счётчика
+    /// (`total == 0`, например одиночный поиск) — просто «ищу текст…».
+    pub fn status_text(&self) -> String {
+        if self.total == 0 {
+            format!("{}…", self.label)
+        } else {
+            format!("{} {} из {}…", self.label, self.current, self.total)
+        }
+    }
+}
+
+/// Библиотека треков и текущее выделение.
+pub struct Library {
+    tracks: Vec<Track>,
+    selection: Selection,
+    sort_key: SortKey,
+    ascending: bool,
+    loading: bool,
+    errors: Vec<ScanError>,
+    process: Option<ProcessStatus>,
+    /// Идёт фоновая запись тегов/обложек или откат: остальные изменения ждут.
+    writing: bool,
+    /// Последний статус записи: «сохраняю…», «отменяю…» или итог пачки.
+    write_status: Option<String>,
+    /// Последние действия, новые в конце. Хранится не больше [`HISTORY_LIMIT`].
+    history: Vec<HistoryEntry>,
+    /// Меняется при любом изменении истории: по нему Shell пересобирает меню.
+    history_revision: u64,
+}
+
+/// Сколько действий хранит история.
+pub const HISTORY_LIMIT: usize = 20;
+
+impl Default for Library {
+    fn default() -> Self {
+        Self {
+            tracks: Vec::new(),
+            selection: Selection::default(),
+            sort_key: SortKey::File,
+            ascending: true,
+            loading: false,
+            errors: Vec::new(),
+            process: None,
+            writing: false,
+            write_status: None,
+            history: Vec::new(),
+            history_revision: 0,
+        }
+    }
+}
+
+impl Library {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Прочитать пути в фоне и добавить/заменить список. Используется и
+    /// перетаскиванием в окно, и кнопкой «Открыть папку…».
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        self.set_loading(true);
+        cx.notify();
+
+        let first_path = paths.first().cloned().unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let mut result = cx
+                .background_executor()
+                .spawn(async move { scan_paths(&paths) })
+                .await;
+            if result.tracks.is_empty() && result.errors.is_empty() {
+                result.errors.push(ScanError {
+                    path: first_path,
+                    message: "аудиофайлы не найдены".to_string(),
+                });
+            }
+            this.update(cx, |model, cx| {
+                if model.tracks.is_empty() {
+                    model.apply_scan(result);
+                } else {
+                    model.append_scan(result);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn process(&self) -> Option<&ProcessStatus> {
+        self.process.as_ref()
+    }
+
+    pub fn set_process(&mut self, process: Option<ProcessStatus>) {
+        self.process = process;
+    }
+
+    /// Снять процесс, только если он принадлежит этому ярлыку: панель не
+    /// должна затирать чужую фоновую работу.
+    pub fn clear_process(&mut self, label: &str) {
+        if self
+            .process
+            .as_ref()
+            .is_some_and(|process| process.label == label)
+        {
+            self.process = None;
+        }
+    }
+
+    /// Идёт запись/откат: повторные действия не запускаются, пока не готово.
+    pub fn is_writing(&self) -> bool {
+        self.writing
+    }
+
+    /// Последний статус записи — для строки состояния.
+    pub fn write_status(&self) -> Option<&str> {
+        self.write_status.as_deref()
+    }
+
+    /// Начать фоновую запись. Второй клик во время записи возвращает `false`
+    /// и ничего не запускает; первый статус («сохраняю…») остаётся на месте.
+    pub fn begin_write(&mut self, status: impl Into<String>) -> bool {
+        if self.writing {
+            return false;
+        }
+        self.writing = true;
+        self.write_status = Some(status.into());
+        true
+    }
+
+    /// Закончить запись. `status` — итог пачки; `None` оставляет строку пустой.
+    pub fn finish_write(&mut self, status: Option<String>) {
+        self.writing = false;
+        self.write_status = status;
+    }
+
+    /// Снимок действий для фонового отката. История намеренно не меняется:
+    /// её обрежет [`Self::finish_undo`], когда запись уже вернула старые теги.
+    pub fn prepare_undo(&mut self, index: usize, only_last: bool) -> Result<UndoPlan, String> {
+        if self.writing {
+            return Err("идёт запись — дождитесь её окончания".to_string());
+        }
+        if index >= self.history.len() {
+            return Err("действие не найдено".to_string());
+        }
+        if only_last && index + 1 != self.history.len() {
+            return Err(
+                "отменить можно только последнее действие; для старых шагов — откат до выбранного"
+                    .to_string(),
+            );
+        }
+
+        let entries = self.history[index..]
+            .iter()
+            .rev()
+            .map(|entry| (entry.label.clone(), entry.action.clone()))
+            .collect();
+        self.writing = true;
+        self.write_status = Some("отменяю…".to_string());
+        Ok(UndoPlan { index, entries })
+    }
+
+    /// Применить результат фонового отката: теперь историю можно обрезать,
+    /// а треки — обновить. Возвращает отчёт для строки состояния и уведомления.
+    pub fn finish_undo(
+        &mut self,
+        index: usize,
+        tracks: Vec<Track>,
+        report: UndoReport,
+    ) -> UndoReport {
+        self.history.truncate(index);
+        self.history_revision = self.history_revision.wrapping_add(1);
+        for track in tracks {
+            self.replace_track(track);
+        }
+        self.writing = false;
+        self.write_status = Some(report.summary());
+        report
+    }
+
+    /// Вся история действий, старые записи первыми.
+    pub fn history(&self) -> &[HistoryEntry] {
+        &self.history
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
+
+    /// Версия истории для пересборки нативного меню.
+    pub fn history_revision(&self) -> u64 {
+        self.history_revision
+    }
+
+    fn push_history_entry(&mut self, action: HistoryAction, label: String, detail: Option<String>) {
+        self.history.push(HistoryEntry::new(action, label, detail));
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+        self.history_revision = self.history_revision.wrapping_add(1);
+    }
+
+    /// Совместимость: последняя запись, только если она действительно последняя.
+    #[allow(dead_code)] // используется тестами модели
+    pub fn last_write(&self) -> Option<&WriteUndo> {
+        match &self.history.last()?.action {
+            HistoryAction::Write(undo) => Some(undo),
+            _ => None,
+        }
+    }
+
+    #[allow(dead_code)] // совместимость: панели пишут через `_with_detail`
+    pub fn record_write(&mut self, undo: WriteUndo) {
+        self.record_write_with_detail(undo, None);
+    }
+
+    /// Записать пачку и сохранить итог (сколько записано/не удалось) в истории.
+    pub fn record_write_with_detail(&mut self, undo: WriteUndo, detail: Option<String>) {
+        let label = write_label(&undo.items);
+        self.push_history_entry(HistoryAction::Write(undo), label, detail);
+    }
+
+    /// Совместимость со старым API: удалить последнюю запись, если она ещё
+    /// последняя. Новый код пользуется `undo_entry`.
+    #[allow(dead_code)]
+    pub fn clear_last_write(&mut self) {
+        if matches!(
+            self.history.last().map(|entry| &entry.action),
+            Some(HistoryAction::Write(_))
+        ) {
+            self.history.pop();
+            self.history_revision = self.history_revision.wrapping_add(1);
+        }
+    }
+
+    pub fn last_cover_write(&self) -> Option<&CoverUndo> {
+        match &self.history.last()?.action {
+            HistoryAction::Cover(undo) => Some(undo),
+            _ => None,
+        }
+    }
+
+    /// Запомнить операцию с обложками.
+    #[allow(dead_code)] // совместимость: новый код пишет итог через `_with_detail`
+    pub fn record_cover_write(&mut self, undo: CoverUndo) {
+        self.record_cover_write_with_detail(undo, None);
+    }
+
+    /// Записать обложки и сохранить итог пачки в истории.
+    pub fn record_cover_write_with_detail(&mut self, undo: CoverUndo, detail: Option<String>) {
+        let label = format!("Обложка · {} шт.", undo.items.len());
+        self.push_history_entry(HistoryAction::Cover(undo), label, detail);
+    }
+
+    /// Запомнить переименование пачкой. Пустая пачка ничего не меняла,
+    /// поэтому в историю не попадает.
+    pub fn record_rename(&mut self, items: Vec<RenameDone>) {
+        if items.is_empty() {
+            return;
+        }
+        let label = format!("Переименование · {} шт.", items.len());
+        self.push_history_entry(HistoryAction::Rename(items), label, None);
+    }
+
+    #[allow(dead_code)] // используется тестами модели
+    pub fn last_rename(&self) -> Option<&[RenameDone]> {
+        match &self.history.last()?.action {
+            HistoryAction::Rename(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    /// Совместимость со старым API. Новый код пользуется `undo_entry`.
+    #[allow(dead_code)]
+    pub fn clear_last_rename(&mut self) {
+        if matches!(
+            self.history.last().map(|entry| &entry.action),
+            Some(HistoryAction::Rename(_))
+        ) {
+            self.history.pop();
+            self.history_revision = self.history_revision.wrapping_add(1);
+        }
+    }
+
+    /// Заменить трек после перечитывания файла.
+    pub fn replace_track(&mut self, track: Track) {
+        if let Some(existing) = self
+            .tracks
+            .iter_mut()
+            .find(|existing| existing.id == track.id)
+        {
+            *existing = track;
+        }
+    }
+
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
+    pub fn track_path(&self, id: TrackId) -> Option<PathBuf> {
+        self.track(id)
+            .and_then(|track| track.file.as_ref())
+            .map(|file| PathBuf::from(&file.path))
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    pub fn sort_key(&self) -> SortKey {
+        self.sort_key
+    }
+
+    pub fn ascending(&self) -> bool {
+        self.ascending
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn errors(&self) -> &[ScanError] {
+        &self.errors
+    }
+
+    pub fn is_selected(&self, id: TrackId) -> bool {
+        self.selection.contains(id)
+    }
+
+    /// Трек, который показывают панели: первый выделенный **в порядке списка**
+    /// (а не по TrackId — после сортировки это разные вещи).
+    pub fn selected_track(&self) -> Option<&Track> {
+        self.tracks
+            .iter()
+            .find(|track| self.selection.contains(track.id))
+    }
+
+    pub fn selected_tracks(&self) -> impl Iterator<Item = &Track> {
+        self.tracks
+            .iter()
+            .filter(|track| self.selection.contains(track.id))
+    }
+
+    /// Идентификаторы выделенных треков в порядке списка.
+    pub fn selected_ids(&self) -> Vec<TrackId> {
+        self.selected_tracks().map(|track| track.id).collect()
+    }
+
+    /// Выделить все треки.
+    pub fn select_all(&mut self) {
+        let order: Vec<TrackId> = self.tracks.iter().map(|track| track.id).collect();
+        let (Some(first), Some(last)) = (order.first(), order.last()) else {
+            return;
+        };
+        self.selection = Selection::single(*first);
+        self.selection.apply(*last, ClickKind::Range, &order);
+    }
+
+    /// Клик по строке с учётом модификаторов.
+    pub fn select(&mut self, id: TrackId, kind: ClickKind) {
+        let order: Vec<TrackId> = self.tracks.iter().map(|track| track.id).collect();
+        self.selection.apply(id, kind, &order);
+    }
+
+    /// Снять выделение целиком — клик по пустому месту таблицы.
+    pub fn clear_selection(&mut self) {
+        self.selection.clear();
+    }
+
+    /// Сколько выбрано и их суммарные длительность/размер.
+    pub fn totals(&self) -> (usize, u32, u64) {
+        let selected: Vec<&Track> = self.selected_tracks().collect();
+        let seconds = selected.iter().map(|track| track.duration_secs).sum();
+        let bytes = selected
+            .iter()
+            .filter_map(|track| track.file.as_ref())
+            .map(|file| file.size_bytes)
+            .sum();
+        (selected.len(), seconds, bytes)
+    }
+
+    /// Клик по заголовку столбца: тот же столбец меняет направление.
+    pub fn toggle_sort(&mut self, key: SortKey) {
+        if self.sort_key == key {
+            self.ascending = !self.ascending;
+        } else {
+            self.sort_key = key;
+            self.ascending = true;
+        }
+        self.sort_tracks();
+    }
+
+    pub fn set_loading(&mut self, loading: bool) {
+        self.loading = loading;
+    }
+
+    /// Добавить прочитанные файлы к текущему списку.
+    ///
+    /// Дубликаты (тот же путь) игнорируются, выделение сохраняется.
+    pub fn append_scan(&mut self, result: ScanResult) {
+        self.loading = false;
+        self.errors = result.errors;
+        let mut next_id = self
+            .tracks
+            .iter()
+            .map(|track| track.id.get())
+            .max()
+            .unwrap_or(0);
+        let mut added = 0;
+        for mut track in result.tracks {
+            let duplicate = self.tracks.iter().any(|existing| {
+                existing
+                    .file
+                    .as_ref()
+                    .zip(track.file.as_ref())
+                    .map(|(left, right)| left.path == right.path)
+                    .unwrap_or(false)
+            });
+            if duplicate {
+                continue;
+            }
+            next_id += 1;
+            track.id = TrackId::new(next_id);
+            self.tracks.push(track);
+            added += 1;
+        }
+        if added > 0 {
+            self.sort_tracks();
+            if self.selection.first().is_none() {
+                if let Some(track) = self.tracks.first() {
+                    self.selection = Selection::single(track.id);
+                }
+            }
+        }
+    }
+
+    /// Заменить библиотеку результатом чтения файлов.
+    ///
+    /// Если ничего не нашлось (например, перетащили картинку), список не
+    /// обнуляем: лучше оставить то, что уже открыто, и сказать об ошибке.
+    pub fn apply_scan(&mut self, result: ScanResult) {
+        self.loading = false;
+        if result.tracks.is_empty() {
+            self.errors = result.errors;
+            return;
+        }
+        self.errors = result.errors;
+        self.tracks = result.tracks;
+        self.sort_tracks();
+        self.selection = self
+            .tracks
+            .first()
+            .map(|track| Selection::single(track.id))
+            .unwrap_or_default();
+    }
+
+    /// Убрать трек из списка (файл на диске не трогаем).
+    pub fn remove(&mut self, id: TrackId) {
+        self.tracks.retain(|track| track.id != id);
+        if !self.selection.contains(id) {
+            return;
+        }
+        self.selection = self
+            .tracks
+            .first()
+            .map(|track| Selection::single(track.id))
+            .unwrap_or_default();
+    }
+
+    /// Убрать всё выделенное из списка.
+    pub fn remove_selected(&mut self) {
+        let ids: Vec<TrackId> = self.selected_tracks().map(|track| track.id).collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.tracks.retain(|track| !ids.contains(&track.id));
+        self.selection = self
+            .tracks
+            .first()
+            .map(|track| Selection::single(track.id))
+            .unwrap_or_default();
+    }
+
+    fn sort_tracks(&mut self) {
+        let ascending = self.ascending;
+        let key = self.sort_key;
+        self.tracks.sort_by(|left, right| {
+            let ordering = match key {
+                SortKey::Number => left.id.get().cmp(&right.id.get()),
+                SortKey::File => key_of(left).cmp(&key_of(right)),
+                SortKey::Artist => compare_text(&left.artist, &right.artist),
+                SortKey::Title => compare_text(&left.title, &right.title),
+                SortKey::Album => compare_text(&left.album, &right.album),
+                SortKey::Year => left.year.cmp(&right.year),
+                SortKey::TrackNumber => left.track_number.cmp(&right.track_number),
+                SortKey::Genre => compare_text(
+                    left.genre.as_deref().unwrap_or_default(),
+                    right.genre.as_deref().unwrap_or_default(),
+                ),
+                SortKey::Duration => left.duration_secs.cmp(&right.duration_secs),
+                SortKey::Format => left.format.cmp(&right.format),
+                SortKey::Bitrate => bitrate(left).cmp(&bitrate(right)),
+                SortKey::Size => size(left).cmp(&size(right)),
+            };
+            if ascending {
+                ordering
+            } else {
+                ordering.reverse()
+            }
+        });
+    }
+}
+
+/// Подпись записи: сколько файлов и какие поля затронуты.
+fn write_label(items: &[UndoItem]) -> String {
+    if items.is_empty() {
+        return "Теги · 0 шт.".to_string();
+    }
+    let mut fields: Vec<&str> = items.iter().map(|item| item.field.label()).collect();
+    fields.sort_unstable();
+    fields.dedup();
+    let shown = fields
+        .iter()
+        .take(3)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if fields.len() > 3 {
+        format!("Теги · {} шт. · {shown}, …", items.len())
+    } else {
+        format!("Теги · {} шт. · {shown}", items.len())
+    }
+}
+
+fn bitrate(track: &Track) -> u32 {
+    track
+        .file
+        .as_ref()
+        .map(|file| file.bitrate_kbps)
+        .unwrap_or(0)
+}
+
+fn size(track: &Track) -> u64 {
+    track.file.as_ref().map(|file| file.size_bytes).unwrap_or(0)
+}
+
+fn key_of(track: &Track) -> String {
+    track
+        .file
+        .as_ref()
+        .map(|file| file.file_name().to_lowercase())
+        .unwrap_or_else(|| track.title.to_lowercase())
+}
+
+fn compare_text(left: &str, right: &str) -> std::cmp::Ordering {
+    left.to_lowercase().cmp(&right.to_lowercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use metamus_core::RenameDone;
+
+    fn rename(track: u64) -> RenameDone {
+        RenameDone {
+            track: TrackId::new(track),
+            from: PathBuf::from(format!("/tmp/old-{track}.mp3")),
+            to: PathBuf::from(format!("/tmp/new-{track}.mp3")),
+            created_dirs: Vec::new(),
+        }
+    }
+
+    fn empty_write() -> WriteUndo {
+        WriteUndo { items: Vec::new() }
+    }
+
+    fn empty_cover() -> CoverUndo {
+        CoverUndo { items: Vec::new() }
+    }
+
+    #[test]
+    fn next_tag_write_forgets_rename_undo() {
+        let mut library = Library::new();
+        library.record_rename(vec![rename(1)]);
+        assert!(library.last_rename().is_some());
+
+        library.record_write(WriteUndo { items: Vec::new() });
+        assert!(library.last_rename().is_none());
+    }
+
+    #[test]
+    fn rename_replaces_previous_tag_undo() {
+        let mut library = Library::new();
+        library.record_write(WriteUndo { items: Vec::new() });
+        assert!(library.last_write().is_some());
+
+        library.record_rename(vec![rename(2)]);
+        assert!(library.last_write().is_none());
+        assert_eq!(library.last_rename().map(|items| items.len()), Some(1));
+    }
+
+    #[test]
+    fn clearing_rename_undo_is_explicit() {
+        let mut library = Library::new();
+        library.record_rename(vec![rename(3)]);
+        library.clear_last_rename();
+        assert!(library.last_rename().is_none());
+    }
+
+    #[test]
+    fn history_keeps_order_and_drops_oldest_over_20() {
+        let mut library = Library::new();
+        let fields = [
+            TagField::Title,
+            TagField::Artist,
+            TagField::Album,
+            TagField::Genre,
+        ];
+        for index in 0..25u64 {
+            library.record_write(WriteUndo::single(UndoItem {
+                track: TrackId::new(index + 1),
+                path: PathBuf::from(format!("/tmp/metamus-history-{index}.flac")),
+                field: fields[index as usize % fields.len()],
+                previous: None,
+            }));
+        }
+
+        assert_eq!(library.history_len(), HISTORY_LIMIT);
+        // Первые пять записей вытеснены, порядок оставшихся сохранён.
+        assert_eq!(library.history()[0].label(), "Теги · 1 шт. · Исполнитель");
+        assert_eq!(
+            library.history()[HISTORY_LIMIT - 1].label(),
+            "Теги · 1 шт. · Название"
+        );
+    }
+
+    #[test]
+    fn history_revision_changes_for_menu_rebuild() {
+        let mut library = Library::new();
+        assert_eq!(library.history_revision(), 0);
+        library.record_write(empty_write());
+        assert_eq!(library.history_revision(), 1);
+        let plan = library.prepare_undo(0, true).unwrap();
+        library.finish_undo(0, Vec::new(), UndoReport::default());
+        assert_eq!(library.history_revision(), 2);
+        assert_eq!(plan.entries.len(), 1);
+    }
+
+    #[test]
+    fn write_gate_blocks_second_click() {
+        let mut library = Library::new();
+        assert!(library.begin_write("сохраняю…"));
+        assert!(!library.begin_write("сохраняю…"));
+        assert!(library.is_writing());
+        assert_eq!(library.write_status(), Some("сохраняю…"));
+
+        library.finish_write(Some("записано 1, пропущено 0".to_string()));
+        assert!(!library.is_writing());
+        assert_eq!(library.write_status(), Some("записано 1, пропущено 0"));
+    }
+
+    #[test]
+    fn history_keeps_batch_detail() {
+        let mut library = Library::new();
+        library.record_write_with_detail(
+            empty_write(),
+            Some("записано 2, пропущено 1, не удалось 1: bad.flac".to_string()),
+        );
+        assert_eq!(
+            library.history()[0].detail(),
+            Some("записано 2, пропущено 1, не удалось 1: bad.flac")
+        );
+    }
+
+    #[test]
+    fn undo_plan_keeps_history_until_background_finishes() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        library.record_cover_write(empty_cover());
+        library.record_write(empty_write());
+
+        let plan = library.prepare_undo(1, false).unwrap();
+        assert_eq!(
+            plan.entries
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Теги · 0 шт.", "Обложка · 0 шт."]
+        );
+        // Пока фоновый откат не вернулся, история цела и запись заблокирована.
+        assert_eq!(library.history_len(), 3);
+        assert!(library.is_writing());
+
+        let report = UndoReport {
+            actions: plan
+                .entries
+                .iter()
+                .map(|(label, _)| label.clone())
+                .collect(),
+            ..UndoReport::default()
+        };
+        library.finish_undo(1, Vec::new(), report);
+        assert_eq!(library.history_len(), 1);
+        assert!(matches!(
+            &library.history()[0].action,
+            HistoryAction::Write(_)
+        ));
+        assert!(!library.is_writing());
+    }
+
+    #[test]
+    fn undo_only_last_refuses_older_without_touching_history() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        library.record_cover_write(empty_cover());
+        library.record_write(empty_write());
+
+        assert!(library.prepare_undo(1, true).is_err());
+        assert_eq!(library.history_len(), 3);
+        assert!(!library.is_writing());
+        assert!(library.prepare_undo(4, false).is_err());
+    }
+
+    #[test]
+    fn clear_process_only_removes_matching_label() {
+        let mut library = Library::new();
+        library.set_process(Some(ProcessStatus {
+            label: "Конвертирую".to_string(),
+            current: 1,
+            total: 2,
+        }));
+        library.clear_process("Ищу текст");
+        assert!(library.process().is_some());
+
+        library.set_process(Some(ProcessStatus {
+            label: "Ищу текст".to_string(),
+            current: 1,
+            total: 2,
+        }));
+        library.clear_process("Ищу текст");
+        assert!(library.process().is_none());
+    }
+}

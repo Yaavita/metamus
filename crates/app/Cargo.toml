@@ -1,0 +1,19 @@
+[package]
+name = "metamus-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "metamus desktop window shell (GPUI)."
+
+[dependencies]
+metamus-core = { path = "../core" }
+# runtime_shaders: на этой машине нет полного Xcode с компилятором Metal
+# (`xcrun: unable to find utility "metal"`), поэтому шейдеры GPUI собираются
+# не при сборке, а при старте приложения. Тяжелее старт — зато сборка идёт.
+gpui = { version = "0.2", features = ["runtime_shaders"] }
+# Zed-style UI kit (те же контролы/тема, что в Zed-подобных приложениях).
+# Версия 0.4.x — последняя ветка, совместимая с gpui 0.2.
+# image: собрать BGRA-текстуру спектрограммы для одного textured quad;
+# версия та же, что уже тянет gpui, отдельного дерева зависимостей нет.
+gpui-component = "0.4"
+image = { version = "0.25", default-features = false }

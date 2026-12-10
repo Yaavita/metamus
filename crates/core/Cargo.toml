@@ -1,0 +1,20 @@
+[package]
+name = "metamus-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Domain types for metamus. No UI dependencies."
+
+[dependencies]
+# Чтение тегов и параметров файла; без него нельзя показать реальную библиотеку.
+lofty = "0.25"
+# Поиск текста в LRCLIB: простой блокирующий HTTP-клиент и разбор JSON.
+ureq = "2"
+serde_json = "1"
+# Декодирование flac/mp3/m4a/wav/ogg для спектрограммы: даёт моно-сэмплы и sample rate.
+symphonia = { version = "0.5", default-features = false, features = ["flac", "mp3", "aac", "isomp4", "alac", "wav", "ogg", "vorbis", "pcm"] }
+# БПФ для спектрограммы: из окон 2048 получаем спектр амплитуд.
+rustfft = "6"
+# Обложки: декодировать JPEG/PNG/WebP и уменьшить до 600×600 без растягивания.
+# Берём только нужные кодеки, без остальных форматов и rayon.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
