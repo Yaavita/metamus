@@ -7,8 +7,8 @@
 //! трогаются.
 //!
 //! Файлы кодируются параллельно: число потоков задаётся в настройках (1..=8),
-//! каждый поток берёт свою пачку, «Остановить» запрещает брать новые файлы, а
-//! текущие доезжают. Проверка результата включается там же.
+//! каждый поток берёт свою пачку, «Остановить» запрещает брать новые файлы и
+//! прерывает текущий. Проверка результата включается там же.
 //!
 //! AAC кодирует Apple AudioToolbox (`aac_at`, True VBR), а не собственный AAC ffmpeg. Перед публикацией готовый файл
 //! целиком декодируется и сверяется по длительности с исходником — если в
@@ -270,6 +270,8 @@ enum Ffmpeg {
 enum Outcome {
     Converted,
     Skipped,
+    /// Остановили во время текущего файла: ffmpeg убит, временный файл убран.
+    Stopped,
     Failed(String),
 }
 
@@ -378,8 +380,8 @@ fn split_sources(sources: Vec<PathBuf>, threads: usize) -> Vec<Vec<PathBuf>> {
     buckets
 }
 
-/// Работа одного потока: конвертирует свою пачку. Перед каждым следующим
-/// файлом проверяет «Остановить» — текущий файл всегда доезжает.
+/// Работа одного потока: конвертирует свою пачку. «Остановить» проверяется
+/// перед файлом и во время него: текущий ffmpeg убивается, а не доезжает.
 fn convert_worker(
     ffmpeg: &Path,
     sources: &[PathBuf],
@@ -393,9 +395,13 @@ fn convert_worker(
             lock_stats(stats).stopped = true;
             return;
         }
-        let outcome = convert_one(ffmpeg, source, options, custom_folder);
+        let outcome = convert_one_with_stop(ffmpeg, source, options, custom_folder, Some(stop));
         let mut stats = lock_stats(stats);
         match outcome {
+            Outcome::Stopped => {
+                stats.stopped = true;
+                return;
+            }
             Outcome::Converted => stats.converted += 1,
             Outcome::Skipped => stats.skipped += 1,
             Outcome::Failed(error) => {
@@ -704,7 +710,9 @@ impl RippingPanel {
                             converted_paths.push(target);
                         }
                     }
-                    Outcome::Skipped => skipped += 1,
+                    // В отправку в Music флаг остановки не передаётся,
+                    // поэтому Stopped здесь недостижим; считаем как пропуск.
+                    Outcome::Stopped | Outcome::Skipped => skipped += 1,
                     Outcome::Failed(error) => {
                         failed += 1;
                         if first_error.is_none() {
@@ -1936,6 +1944,20 @@ fn convert_one(
     options: ConversionOptions,
     custom_folder: Option<&Path>,
 ) -> Outcome {
+    convert_one_with_stop(ffmpeg, source, options, custom_folder, None)
+}
+
+/// То же, но с проверкой «Остановить»: флаг прерывает и текущий файл.
+fn convert_one_with_stop(
+    ffmpeg: &Path,
+    source: &Path,
+    options: ConversionOptions,
+    custom_folder: Option<&Path>,
+    stop: Option<&AtomicBool>,
+) -> Outcome {
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Outcome::Stopped;
+    }
     let Some(directory) = options.destination.directory(source, custom_folder) else {
         return Outcome::Failed(t("ui.ripping.no-folder-selected").to_string());
     };
@@ -1970,7 +1992,7 @@ fn convert_one(
         if attempt > 0 {
             let _ = fs::remove_file(&temp);
         }
-        match run_ffmpeg(ffmpeg, source, &temp, options, attempt == 0) {
+        match run_ffmpeg(ffmpeg, source, &temp, options, attempt == 0, stop) {
             Ok(output) if output.status.success() && temp.exists() => {
                 converted = true;
                 break;
@@ -1993,6 +2015,11 @@ fn convert_one(
                 ));
             }
         }
+    }
+
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        let _ = fs::remove_file(&temp);
+        return Outcome::Stopped;
     }
 
     if !converted {
@@ -2128,6 +2155,7 @@ fn run_ffmpeg(
     temp: &Path,
     options: ConversionOptions,
     with_cover: bool,
+    stop: Option<&AtomicBool>,
 ) -> io::Result<Output> {
     let mut command = Command::new(ffmpeg);
     command
@@ -2160,7 +2188,49 @@ fn run_ffmpeg(
         }
     }
     command.arg(temp);
-    command.output()
+    run_interruptible(&mut command, stop)
+}
+
+/// Запустить процесс и дождаться конца, но с отзывчивой остановкой: раз в
+/// 50 мс проверяем флаг и убиваем процесс. stderr читается отдельным потоком,
+/// иначе его буфер может переполниться и процесс зависнет.
+fn run_interruptible(command: &mut Command, stop: Option<&AtomicBool>) -> io::Result<Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let stderr_reader = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut buffer = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stderr, &mut buffer);
+            buffer
+        })
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            let _ = child.kill();
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let stderr = stderr_reader
+        .map(|reader| reader.join().unwrap_or_default())
+        .unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout: Vec::new(),
+        stderr,
+    })
 }
 
 fn temp_path(target: &Path) -> PathBuf {
@@ -2552,6 +2622,36 @@ mod tests {
             run_summary(false, 2, 1, 1, false),
             "done: 2, skipped: 1, errors: 1"
         );
+    }
+
+    #[test]
+    fn convert_one_with_stop_returns_stopped_before_spawning() {
+        let stop = AtomicBool::new(true);
+        let outcome = convert_one_with_stop(
+            Path::new("/nonexistent/ffmpeg"),
+            Path::new("/tmp/song.flac"),
+            options(TargetFormat::Aac),
+            None,
+            Some(&stop),
+        );
+        assert!(matches!(outcome, Outcome::Stopped));
+    }
+
+    #[test]
+    fn interruptible_run_kills_the_child_on_stop() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let started = std::time::Instant::now();
+        let mut command = Command::new("/bin/sleep");
+        command.arg("5");
+        let output = run_interruptible(&mut command, Some(&stop)).expect("shell started");
+        assert!(!output.status.success());
+        // Не ждём все пять секунд: процесс убит по флагу.
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
