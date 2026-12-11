@@ -698,9 +698,18 @@ impl RippingPanel {
                 let target =
                     Destination::Custom.target_path(&source, TargetFormat::Aac, Some(&file_dir));
                 let ffmpeg = ffmpeg.clone();
+                let stop_convert = stop.clone();
                 let outcome = cx
                     .background_executor()
-                    .spawn(async move { convert_one(&ffmpeg, &source, options, Some(&file_dir)) })
+                    .spawn(async move {
+                        convert_one_with_stop(
+                            &ffmpeg,
+                            &source,
+                            options,
+                            Some(&file_dir),
+                            Some(&stop_convert),
+                        )
+                    })
                     .await;
 
                 match outcome {
@@ -709,9 +718,11 @@ impl RippingPanel {
                             converted_paths.push(target);
                         }
                     }
-                    // В отправку в Music флаг остановки не передаётся,
-                    // поэтому Stopped здесь недостижим; считаем как пропуск.
-                    Outcome::Stopped | Outcome::Skipped => skipped += 1,
+                    Outcome::Stopped => {
+                        stopped = true;
+                        break;
+                    }
+                    Outcome::Skipped => skipped += 1,
                     Outcome::Failed(error) => {
                         failed += 1;
                         if first_error.is_none() {
@@ -1934,15 +1945,6 @@ fn find_ffmpeg() -> Option<PathBuf> {
 
 /// Конвертировать один файл: временный файл рядом с целью, затем публикация
 /// без перезаписи.
-fn convert_one(
-    ffmpeg: &Path,
-    source: &Path,
-    options: ConversionOptions,
-    custom_folder: Option<&Path>,
-) -> Outcome {
-    convert_one_with_stop(ffmpeg, source, options, custom_folder, None)
-}
-
 /// То же, но с проверкой «Остановить»: флаг прерывает и текущий файл.
 fn convert_one_with_stop(
     ffmpeg: &Path,
@@ -1988,7 +1990,12 @@ fn convert_one_with_stop(
         if attempt > 0 {
             let _ = fs::remove_file(&temp);
         }
-        match run_ffmpeg(ffmpeg, source, &temp, options, attempt == 0, stop) {
+        let outcome = run_ffmpeg(ffmpeg, source, &temp, options, attempt == 0, stop);
+        // Остановили — второй попытки с обложкой без обложки уже не нужно.
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            break;
+        }
+        match outcome {
             Ok(output) if output.status.success() && temp.exists() => {
                 converted = true;
                 break;
@@ -2024,7 +2031,13 @@ fn convert_one_with_stop(
     }
 
     if options.verify {
-        if let Err(error) = verify_output(ffmpeg, source, &temp) {
+        let verified = verify_output(ffmpeg, source, &temp, stop);
+        // Остановка во время проверки важнее её результата: не публикуем файл.
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            let _ = fs::remove_file(&temp);
+            return Outcome::Stopped;
+        }
+        if let Err(error) = verified {
             let _ = fs::remove_file(&temp);
             return Outcome::Failed(metamus_i18n::fill(
                 t("ui.ripping.verification-failed-error"),
@@ -2058,19 +2071,24 @@ fn encoder_tag(aac_quality: u8) -> String {
 /// Проверить готовый файл до публикации: он целиком декодируется без ошибок и
 /// совпадает по длительности с исходником. Так битый или обрезанный файл не
 /// попадёт в библиотеку.
-fn verify_output(ffmpeg: &Path, source: &Path, output: &Path) -> Result<(), String> {
-    let decoded = Command::new(ffmpeg)
+fn verify_output(
+    ffmpeg: &Path,
+    source: &Path,
+    output: &Path,
+    stop: Option<&AtomicBool>,
+) -> Result<(), String> {
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(output)
         .args(["-f", "null", "-"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            metamus_i18n::fill(
-                t("ui.ripping.could-not-start-verification-error"),
-                &[("error", &(error))],
-            )
-        })?;
+        .stdin(Stdio::null());
+    let decoded = run_interruptible(&mut command, stop).map_err(|error| {
+        metamus_i18n::fill(
+            t("ui.ripping.could-not-start-verification-error"),
+            &[("error", &(error))],
+        )
+    })?;
     if !decoded.status.success() || !decoded.stderr.is_empty() {
         return Err(metamus_i18n::fill(
             t("ui.ripping.does-not-decode"),
@@ -2078,14 +2096,20 @@ fn verify_output(ffmpeg: &Path, source: &Path, output: &Path) -> Result<(), Stri
         ));
     }
 
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Ok(());
+    }
     // ffprobe рядом с ffmpeg есть не всегда: без него сверяем только декод.
     let Some(ffprobe) = ffprobe_beside(ffmpeg) else {
         return Ok(());
     };
-    let (Some(expected), Some(actual)) = (
-        probe_duration(&ffprobe, source),
-        probe_duration(&ffprobe, output),
-    ) else {
+    let Some(expected) = probe_duration(&ffprobe, source) else {
+        return Ok(());
+    };
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Ok(());
+    }
+    let Some(actual) = probe_duration(&ffprobe, output) else {
         return Ok(());
     };
     if (expected - actual).abs() > DURATION_TOLERANCE {
@@ -2663,10 +2687,11 @@ mod tests {
         fs::write(&target, b"old").unwrap();
 
         // ffmpeg даже не запускается: файл с таким именем уже есть.
-        let outcome = convert_one(
+        let outcome = convert_one_with_stop(
             Path::new("/nonexistent/ffmpeg"),
             &source,
             options(TargetFormat::Aac),
+            None,
             None,
         );
         assert!(matches!(outcome, Outcome::Skipped));
