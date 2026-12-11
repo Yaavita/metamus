@@ -545,6 +545,9 @@ impl Library {
                 let keep = self.history.len().saturating_sub(position + 1);
                 if let Some(entry) = self.history.get_mut(keep) {
                     entry.action = action;
+                    entry.label = history_label(&entry.action);
+                    // Старый итог пачки относится к полной операции.
+                    entry.detail = None;
                 }
                 self.history.truncate(keep + 1);
                 self.history_revision = self.history_revision.wrapping_add(1);
@@ -943,6 +946,17 @@ impl Library {
 }
 
 /// Подпись записи: сколько файлов и какие поля затронуты.
+/// Подпись для действия: та же, что при первой записи в историю.
+fn history_label(action: &HistoryAction) -> HistoryLabel {
+    match action {
+        HistoryAction::Write(undo) => write_label(&undo.items),
+        HistoryAction::Cover(undo) => HistoryLabel::Cover {
+            count: undo.items.len(),
+        },
+        HistoryAction::Rename(items) => HistoryLabel::Rename { count: items.len() },
+    }
+}
+
 fn write_label(items: &[UndoItem]) -> HistoryLabel {
     let mut fields: Vec<TagField> = items.iter().map(|item| item.field).collect();
     fields.sort_by_key(|field| field.label());
@@ -1190,6 +1204,8 @@ mod tests {
             &library.history()[0].action,
             HistoryAction::Cover(_)
         ));
+        // Подпись соответствует остатку, а не всей прежней операции.
+        assert_eq!(library.history()[0].label(), "Cover · 0");
         // Недоделанное действие снова последнее: его можно повторить.
         assert!(library.prepare_undo(0, true).is_ok());
     }
