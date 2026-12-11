@@ -53,7 +53,9 @@ pub fn scan_paths_with_progress(
     for path in paths {
         // Абсолютные пути: их же показываем в панели «Файл» и будем писать теги.
         let path = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-        collect_files(&path, &mut files, 0);
+        // Обход сетевой папки тоже долгий: показываем число найденных файлов
+        // ещё до чтения тегов, иначе окно выглядит зависшим.
+        collect_files(&path, &mut files, 0, progress);
     }
     files.sort();
     files.dedup();
@@ -223,7 +225,12 @@ fn extract_cover(tag: &lofty::tag::Tag, path: &Path) -> Option<(String, u64)> {
     Some((out.display().to_string(), bytes.len() as u64))
 }
 
-fn collect_files(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+fn collect_files(
+    path: &Path,
+    out: &mut Vec<PathBuf>,
+    depth: usize,
+    progress: &mut dyn FnMut(usize, usize),
+) {
     // Глубже восьми уровней не лезем: это музыка, а не файловая система.
     if depth > 8 {
         return;
@@ -248,10 +255,11 @@ fn collect_files(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
             .collect();
         children.sort();
         for child in children {
-            collect_files(&child, out, depth + 1);
+            collect_files(&child, out, depth + 1, progress);
         }
     } else if metadata.is_file() && is_audio(path) {
         out.push(path.to_path_buf());
+        progress(0, out.len());
     }
 }
 
