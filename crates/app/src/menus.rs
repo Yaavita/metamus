@@ -130,13 +130,13 @@ fn clip(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{HistoryAction, UndoItem, WriteUndo};
+    use crate::model::{HistoryAction, HistoryLabel, UndoItem, WriteUndo};
     use metamus_core::{TagField, TrackId};
     use std::path::PathBuf;
 
-    fn entry(label: &str) -> HistoryEntry {
-        HistoryEntry {
-            action: HistoryAction::Write(WriteUndo {
+    fn entry(count: usize) -> HistoryEntry {
+        HistoryEntry::new(
+            HistoryAction::Write(WriteUndo {
                 items: vec![UndoItem {
                     track: TrackId::new(1),
                     path: PathBuf::from("/tmp/a.flac"),
@@ -144,30 +144,32 @@ mod tests {
                     previous: None,
                 }],
             }),
-            label: label.to_string(),
-            detail: None,
-        }
+            HistoryLabel::Tags {
+                count,
+                fields: vec![TagField::Title],
+                more: false,
+            },
+            None,
+        )
     }
 
     #[test]
     fn history_menu_is_newest_first_and_marks_current() {
-        let history = vec![entry("первое"), entry("второе"), entry("третье")];
+        let history = vec![entry(1), entry(2), entry(3)];
         let menu = history_menu(&history);
         assert_eq!(
             menu.iter().map(|item| item.index).collect::<Vec<_>>(),
             vec![2, 1, 0]
         );
         assert!(menu[0].current);
-        assert_eq!(menu[0].title, "третье — current");
+        assert_eq!(menu[0].title, "Tags · 3 · Title — current");
         assert!(!menu[1].current);
         assert!(menu.iter().all(|item| !item.title.trim().is_empty()));
     }
 
     #[test]
     fn history_menu_is_limited_to_the_model_history() {
-        let history: Vec<HistoryEntry> = (0..25)
-            .map(|index| entry(&format!("действие {index}")))
-            .collect();
+        let history: Vec<HistoryEntry> = (0..25).map(|index| entry(index + 1)).collect();
         let menu = history_menu(&history);
         assert_eq!(menu.len(), HISTORY_MENU_LIMIT);
         assert_eq!(menu[0].index, 24);
@@ -193,7 +195,7 @@ mod tests {
 
     #[test]
     fn filled_history_has_submenu() {
-        let menus = build(&[entry("одно")]);
+        let menus = build(&[entry(1)]);
         let history = menus
             .iter()
             .find(|menu| menu.name == "Action History")
@@ -206,7 +208,7 @@ mod tests {
 
     #[test]
     fn menu_names_are_not_empty() {
-        let menus = build(&[entry("одно")]);
+        let menus = build(&[entry(1)]);
         for menu in menus {
             assert!(!menu.name.is_empty());
             assert!(!menu.items.is_empty());

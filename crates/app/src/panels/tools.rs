@@ -575,7 +575,7 @@ impl ToolsPanel {
                     if !undo_items.is_empty() {
                         model.record_write_with_detail(
                             WriteUndo { items: undo_items },
-                            Some(status.clone()),
+                            Some(crate::model::Message::raw(status.clone())),
                         );
                     }
                     model.finish_write(Some(status.clone()));

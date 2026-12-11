@@ -101,6 +101,14 @@ impl Shell {
         cx.notify();
     }
 
+    /// Смена языка: готовый статус написан на старом языке, убираем его.
+    pub fn clear_status(&mut self, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| {
+            model.clear_status();
+            cx.notify();
+        });
+    }
+
     /// Пересобрать строку меню (смена языка или истории действий).
     pub fn rebuild_menus(&mut self, cx: &mut Context<Self>) {
         let menus = crate::menus::build(self.model.read(cx).history());

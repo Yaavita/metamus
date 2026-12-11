@@ -57,6 +57,11 @@ impl BatchReport {
         self.failures.len()
     }
 
+    /// Тот же итог для истории: текст соберётся при показе на текущем языке.
+    pub fn message(&self) -> crate::model::Message {
+        crate::model::Message::Batch(self.clone())
+    }
+
     /// Короткая строка для статус-бара и подписи в истории.
     pub fn status(&self) -> String {
         let mut text = metamus_i18n::fill(

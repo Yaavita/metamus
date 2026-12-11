@@ -537,7 +537,7 @@ impl RippingPanel {
             verify: settings::verify_after_conversion(),
         };
         let custom_folder = self.custom_folder.clone();
-        let stop = self.begin_run(t("ui.ripping.converting"), total, cx);
+        let stop = self.begin_run("ui.ripping.converting", total, cx);
 
         cx.spawn_in(window, async move |this, cx| {
             let stats = Arc::new(Mutex::new(RunStats::default()));
@@ -629,7 +629,7 @@ impl RippingPanel {
             sample_rate: SampleRate::Source,
             verify: settings::verify_after_conversion(),
         };
-        let stop = self.begin_run(t("ui.ripping.preparing-for-music"), total, cx);
+        let stop = self.begin_run("ui.ripping.preparing-for-music", total, cx);
 
         cx.spawn_in(window, async move |this, cx| {
             if let Err(error) = cx
@@ -682,10 +682,9 @@ impl RippingPanel {
                     this.progress = Some((index + 1, total));
                     this.model.update(cx, |model, cx| {
                         model.set_process(Some(crate::model::ProcessStatus {
-                            label: this
-                                .run_note
-                                .unwrap_or(t("ui.ripping.converting"))
-                                .to_string(),
+                            label: crate::model::Message::key(
+                                this.run_note.unwrap_or("ui.ripping.converting"),
+                            ),
                             current: index + 1,
                             total,
                         }));
@@ -770,7 +769,7 @@ impl RippingPanel {
 
             let import_total = converted_paths.len();
             this.update_in(cx, |this, _, cx| {
-                this.run_note = Some(t("ui.ripping.importing-into-music"));
+                this.run_note = Some("ui.ripping.importing-into-music");
                 this.progress = Some((1, import_total));
                 cx.notify();
             })
@@ -936,7 +935,7 @@ impl RippingPanel {
         self.progress = Some((0, total));
         self.model.update(cx, |model, cx| {
             model.set_process(Some(crate::model::ProcessStatus {
-                label: note.to_string(),
+                label: crate::model::Message::key(note),
                 current: 0,
                 total,
             }));
@@ -954,10 +953,7 @@ impl RippingPanel {
     /// панель, и в строку состояния.
     fn set_progress(&mut self, current: usize, total: usize, cx: &mut Context<Self>) {
         self.progress = Some((current, total));
-        let label = self
-            .run_note
-            .unwrap_or(t("ui.ripping.converting"))
-            .to_string();
+        let label = crate::model::Message::key(self.run_note.unwrap_or("ui.ripping.converting"));
         self.model.update(cx, |model, cx| {
             model.set_process(Some(crate::model::ProcessStatus {
                 label,
@@ -1059,7 +1055,7 @@ impl Render for RippingPanel {
         let flac_compression = self.flac_compression;
         let sample_rate = self.sample_rate;
         let keep_metadata = self.keep_metadata;
-        let run_note = self.run_note.unwrap_or(t("ui.ripping.converting"));
+        let run_note = t(self.run_note.unwrap_or("ui.ripping.converting"));
         let verify = settings::verify_after_conversion();
         let last_status = self.last_status.clone();
         let last_error = self.last_error.clone();

@@ -105,13 +105,13 @@ pub enum HistoryAction {
 #[derive(Debug, Clone)]
 pub struct HistoryEntry {
     pub action: HistoryAction,
-    pub label: String,
+    label: HistoryLabel,
     /// Подробности пачки: сколько записано/не удалось и какие треки.
-    pub detail: Option<String>,
+    detail: Option<Message>,
 }
 
 impl HistoryEntry {
-    fn new(action: HistoryAction, label: String, detail: Option<String>) -> Self {
+    pub(crate) fn new(action: HistoryAction, label: HistoryLabel, detail: Option<Message>) -> Self {
         Self {
             action,
             label,
@@ -119,12 +119,115 @@ impl HistoryEntry {
         }
     }
 
-    pub fn label(&self) -> &str {
-        &self.label
+    /// Подпись собирается при показе: после смены языка старые записи
+    /// перерисовываются вместе с остальным интерфейсом.
+    pub fn label(&self) -> String {
+        self.label.render()
     }
 
-    pub fn detail(&self) -> Option<&str> {
-        self.detail.as_deref()
+    pub fn detail(&self) -> Option<String> {
+        self.detail.as_ref().map(Message::render)
+    }
+}
+
+/// Подпись действия в истории: данные, а не готовый текст.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryLabel {
+    Tags {
+        count: usize,
+        fields: Vec<TagField>,
+        more: bool,
+    },
+    Cover {
+        count: usize,
+    },
+    Rename {
+        count: usize,
+    },
+}
+
+impl HistoryLabel {
+    pub fn render(&self) -> String {
+        match self {
+            Self::Tags {
+                count,
+                fields,
+                more,
+            } => {
+                if *count == 0 {
+                    return t("ui.model.tags-0").to_string();
+                }
+                let mut names: Vec<&str> = fields.iter().map(|field| field.label()).collect();
+                names.sort_unstable();
+                if *more {
+                    names.truncate(3);
+                }
+                let key = if *more {
+                    "ui.model.tags-shown"
+                } else {
+                    "ui.model.tags-shown-2"
+                };
+                metamus_i18n::fill(t(key), &[("0", count), ("shown", &(names.join(", ")))])
+            }
+            Self::Cover { count } => metamus_i18n::fill(t("ui.model.cover"), &[("0", count)]),
+            Self::Rename { count } => metamus_i18n::fill(t("ui.model.rename"), &[("0", count)]),
+        }
+    }
+}
+
+/// Текст, который можно перерисовать после смены языка: хранит ключ и
+/// аргументы вместо готовой строки.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Message {
+    #[default]
+    Empty,
+    Key {
+        key: &'static str,
+        args: Vec<(&'static str, String)>,
+    },
+    /// Готовый текст, который переводить нечего: путь, ответ сети.
+    Raw(String),
+    /// Итог пачки: пересобирается из чисел при показе.
+    Batch(crate::tag_write::BatchReport),
+}
+
+impl Message {
+    pub fn key(key: &'static str) -> Self {
+        Self::Key {
+            key,
+            args: Vec::new(),
+        }
+    }
+
+    pub fn raw(text: impl Into<String>) -> Self {
+        Self::Raw(text.into())
+    }
+
+    pub fn render(&self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Key { key, args } => {
+                let args: Vec<(&str, &dyn std::fmt::Display)> = args
+                    .iter()
+                    .map(|(name, value)| (*name, value as &dyn std::fmt::Display))
+                    .collect();
+                metamus_i18n::fill(t(key), &args)
+            }
+            Self::Raw(text) => text.clone(),
+            Self::Batch(report) => report.status(),
+        }
+    }
+}
+
+impl From<String> for Message {
+    fn from(text: String) -> Self {
+        Self::Raw(text)
+    }
+}
+
+impl From<&str> for Message {
+    fn from(text: &str) -> Self {
+        Self::Raw(text.to_string())
     }
 }
 
@@ -174,7 +277,8 @@ impl UndoReport {
 /// Долгий процесс, который виден в строке состояния независимо от панели.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessStatus {
-    pub label: String,
+    /// Ключ подписи: после смены языка строка перерисуется.
+    pub label: Message,
     pub current: usize,
     pub total: usize,
 }
@@ -184,12 +288,13 @@ impl ProcessStatus {
     /// (`total == 0`, например одиночный поиск) — просто «ищу текст…».
     pub fn status_text(&self) -> String {
         if self.total == 0 {
-            format!("{}…", self.label)
+            format!("{}…", self.label.render())
         } else {
+            let label = self.label.render();
             metamus_i18n::fill(
                 t("ui.model.0-1-of-2"),
                 &[
-                    ("0", &(self.label)),
+                    ("0", &(label)),
                     ("1", &(self.current)),
                     ("2", &(self.total)),
                 ],
@@ -336,7 +441,7 @@ impl Library {
         if self
             .process
             .as_ref()
-            .is_some_and(|process| process.label == label)
+            .is_some_and(|process| process.label.render() == label)
         {
             self.process = None;
         }
@@ -350,6 +455,14 @@ impl Library {
     /// Последний статус записи — для строки состояния.
     pub fn write_status(&self) -> Option<&str> {
         self.write_status.as_deref()
+    }
+
+    /// Убрать готовый статус после смены языка: он написан на старом.
+    /// Во время записи не трогаем — там ещё живой прогресс.
+    pub fn clear_status(&mut self) {
+        if !self.writing {
+            self.write_status = None;
+        }
     }
 
     /// Начать фоновую запись. Второй клик во время записи возвращает `false`
@@ -385,7 +498,7 @@ impl Library {
         let entries = self.history[index..]
             .iter()
             .rev()
-            .map(|entry| (entry.label.clone(), entry.action.clone()))
+            .map(|entry| (entry.label(), entry.action.clone()))
             .collect();
         self.writing = true;
         self.write_status = Some(t("ui.model.undoing").to_string());
@@ -427,7 +540,12 @@ impl Library {
         self.history_revision
     }
 
-    fn push_history_entry(&mut self, action: HistoryAction, label: String, detail: Option<String>) {
+    fn push_history_entry(
+        &mut self,
+        action: HistoryAction,
+        label: HistoryLabel,
+        detail: Option<Message>,
+    ) {
         self.history.push(HistoryEntry::new(action, label, detail));
         if self.history.len() > HISTORY_LIMIT {
             self.history.remove(0);
@@ -450,7 +568,7 @@ impl Library {
     }
 
     /// Записать пачку и сохранить итог (сколько записано/не удалось) в истории.
-    pub fn record_write_with_detail(&mut self, undo: WriteUndo, detail: Option<String>) {
+    pub fn record_write_with_detail(&mut self, undo: WriteUndo, detail: Option<Message>) {
         let label = write_label(&undo.items);
         self.push_history_entry(HistoryAction::Write(undo), label, detail);
     }
@@ -482,8 +600,10 @@ impl Library {
     }
 
     /// Записать обложки и сохранить итог пачки в истории.
-    pub fn record_cover_write_with_detail(&mut self, undo: CoverUndo, detail: Option<String>) {
-        let label = metamus_i18n::fill(t("ui.model.cover"), &[("0", &(undo.items.len()))]);
+    pub fn record_cover_write_with_detail(&mut self, undo: CoverUndo, detail: Option<Message>) {
+        let label = HistoryLabel::Cover {
+            count: undo.items.len(),
+        };
         self.push_history_entry(HistoryAction::Cover(undo), label, detail);
     }
 
@@ -493,7 +613,7 @@ impl Library {
         if items.is_empty() {
             return;
         }
-        let label = metamus_i18n::fill(t("ui.model.rename"), &[("0", &(items.len()))]);
+        let label = HistoryLabel::Rename { count: items.len() };
         self.push_history_entry(HistoryAction::Rename(items), label, None);
     }
 
@@ -792,29 +912,14 @@ impl Library {
 }
 
 /// Подпись записи: сколько файлов и какие поля затронуты.
-fn write_label(items: &[UndoItem]) -> String {
-    if items.is_empty() {
-        return t("ui.model.tags-0").to_string();
-    }
-    let mut fields: Vec<&str> = items.iter().map(|item| item.field.label()).collect();
-    fields.sort_unstable();
+fn write_label(items: &[UndoItem]) -> HistoryLabel {
+    let mut fields: Vec<TagField> = items.iter().map(|item| item.field).collect();
+    fields.sort_by_key(|field| field.label());
     fields.dedup();
-    let shown = fields
-        .iter()
-        .take(3)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if fields.len() > 3 {
-        metamus_i18n::fill(
-            t("ui.model.tags-shown"),
-            &[("0", &(items.len())), ("shown", &(shown))],
-        )
-    } else {
-        metamus_i18n::fill(
-            t("ui.model.tags-shown-2"),
-            &[("0", &(items.len())), ("shown", &(shown))],
-        )
+    HistoryLabel::Tags {
+        count: items.len(),
+        more: fields.len() > 3,
+        fields,
     }
 }
 
@@ -1005,10 +1110,12 @@ mod tests {
         let mut library = Library::new();
         library.record_write_with_detail(
             empty_write(),
-            Some("записано 2, пропущено 1, не удалось 1: bad.flac".to_string()),
+            Some(Message::raw(
+                "записано 2, пропущено 1, не удалось 1: bad.flac",
+            )),
         );
         assert_eq!(
-            library.history()[0].detail(),
+            library.history()[0].detail().as_deref(),
             Some("записано 2, пропущено 1, не удалось 1: bad.flac")
         );
     }
@@ -1066,7 +1173,7 @@ mod tests {
     fn clear_process_only_removes_matching_label() {
         let mut library = Library::new();
         library.set_process(Some(ProcessStatus {
-            label: "Конвертирую".to_string(),
+            label: Message::raw("Конвертирую"),
             current: 1,
             total: 2,
         }));
@@ -1074,7 +1181,7 @@ mod tests {
         assert!(library.process().is_some());
 
         library.set_process(Some(ProcessStatus {
-            label: "Ищу текст".to_string(),
+            label: Message::raw("Ищу текст"),
             current: 1,
             total: 2,
         }));

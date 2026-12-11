@@ -475,7 +475,8 @@ impl MetaPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let detail = outcome.report.status();
+        let message = outcome.report.message();
+        let detail = message.render();
         let failed = outcome.report.failed();
         self.model.update(cx, |model, cx| {
             for track in outcome.tracks {
@@ -486,7 +487,7 @@ impl MetaPanel {
                     WriteUndo {
                         items: outcome.items,
                     },
-                    Some(detail.clone()),
+                    Some(message.clone()),
                 );
             }
             model.finish_write(Some(detail.clone()));
@@ -509,7 +510,8 @@ impl MetaPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let detail = outcome.report.status();
+        let message = outcome.report.message();
+        let detail = message.render();
         self.model.update(cx, |model, cx| {
             for track in outcome.tracks {
                 model.replace_track(track);
@@ -519,7 +521,7 @@ impl MetaPanel {
                     CoverUndo {
                         items: outcome.items,
                     },
-                    Some(detail.clone()),
+                    Some(message.clone()),
                 );
             }
             model.finish_write(Some(detail.clone()));
@@ -2836,7 +2838,8 @@ impl DiscogsDialog {
                 .spawn(async move { tag_write::write_tag_fields(&targets, &fields) })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                let detail = outcome.report.status();
+                let message = outcome.report.message();
+                let detail = message.render();
                 let written = outcome.items.len();
                 this.model.update(cx, |model, cx| {
                     for track in outcome.tracks {
@@ -2847,7 +2850,7 @@ impl DiscogsDialog {
                             WriteUndo {
                                 items: outcome.items,
                             },
-                            Some(detail.clone()),
+                            Some(message.clone()),
                         );
                     }
                     model.finish_write(Some(detail.clone()));
@@ -2914,7 +2917,8 @@ impl DiscogsDialog {
                 .spawn(async move { tag_write::apply_cover(&targets, &cover) })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                let detail = outcome.report.status();
+                let message = outcome.report.message();
+                let detail = message.render();
                 let written = outcome.items.len();
                 this.model.update(cx, |model, cx| {
                     for track in outcome.tracks {
@@ -2925,7 +2929,7 @@ impl DiscogsDialog {
                             CoverUndo {
                                 items: outcome.items,
                             },
-                            Some(detail.clone()),
+                            Some(message.clone()),
                         );
                     }
                     model.finish_write(Some(detail.clone()));
@@ -4155,7 +4159,8 @@ impl CoverOptionsDialog {
                 .spawn(async move { tag_write::resize_covers(&targets, &options) })
                 .await;
             this.update_in(cx, |this, window, cx| {
-                let detail = outcome.report.status();
+                let message = outcome.report.message();
+                let detail = message.render();
                 let done = outcome.report.written;
                 this.model.update(cx, |model, cx| {
                     for track in outcome.tracks {
@@ -4166,7 +4171,7 @@ impl CoverOptionsDialog {
                             CoverUndo {
                                 items: outcome.items,
                             },
-                            Some(detail.clone()),
+                            Some(message.clone()),
                         );
                     }
                     model.finish_write(Some(detail.clone()));

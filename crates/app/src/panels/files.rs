@@ -16,7 +16,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme, Theme, WindowExt};
 use metamus_core::{TagField, Track, TrackId};
 
 use crate::model::{Library, SortKey, WriteUndo};
-use crate::panels::{close_button, format_badge, primary_button, secondary_button, ToolsPanel};
+use crate::panels::{close_button, format_badge, primary_button, ToolsPanel};
 use crate::selection::ClickKind;
 use crate::tag_write::{self, TagOutcome};
 use crate::theme;
@@ -614,7 +614,8 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let detail = outcome.report.status();
+        let message = outcome.report.message();
+        let detail = message.render();
         let failed = outcome.report.failed();
         self.model.update(cx, |model, cx| {
             for track in outcome.tracks {
@@ -625,7 +626,7 @@ impl FilesPanel {
                     WriteUndo {
                         items: outcome.items,
                     },
-                    Some(detail.clone()),
+                    Some(message.clone()),
                 );
             }
             model.finish_write(Some(detail.clone()));

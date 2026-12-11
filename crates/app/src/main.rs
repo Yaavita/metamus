@@ -58,7 +58,10 @@ pub fn apply_language(cx: &mut App, lang: metamus_i18n::Lang) {
     // Меню может быть занято обработкой события: меняем его и окна после.
     cx.defer(move |cx| {
         if let Some(shell) = shell_entity(cx) {
-            shell.update(cx, |shell, cx| shell.rebuild_menus(cx));
+            shell.update(cx, |shell, cx| {
+                shell.rebuild_menus(cx);
+                shell.clear_status(cx);
+            });
         } else {
             cx.set_menus(menus::build(&[]));
         }
