@@ -16,7 +16,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme, Theme, WindowExt};
 use metamus_core::{TagField, Track, TrackId};
 
 use crate::model::{Library, SortKey, WriteUndo};
-use crate::panels::{close_button, format_badge, secondary_button, ToolsPanel};
+use crate::panels::{close_button, format_badge, primary_button, secondary_button, ToolsPanel};
 use crate::selection::ClickKind;
 use crate::tag_write::{self, TagOutcome};
 use crate::theme;
@@ -1486,7 +1486,7 @@ impl FilesPanel {
             )
         };
         let choose = (!loading).then(|| {
-            secondary_button(
+            primary_button(
                 "empty-open-folder",
                 if self.choosing_folder {
                     t("common.choosing-a-folder")
