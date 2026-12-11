@@ -31,7 +31,9 @@ pub use lyrics::{
     search_ovh as search_lyrics_ovh, LyricsHit,
 };
 pub use module::{Module, MODULE_TABS};
-pub use scan::{read_track, scan_paths, ScanError, ScanResult, AUDIO_EXTENSIONS};
+pub use scan::{
+    read_track, scan_paths, scan_paths_with_progress, ScanError, ScanResult, AUDIO_EXTENSIONS,
+};
 pub use sidebar::SidebarSide;
 pub use tools::{
     apply_field_edits, apply_renames, csv_header, csv_import_plan, escape_field, export_csv,

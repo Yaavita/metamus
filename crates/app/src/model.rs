@@ -5,11 +5,13 @@
 
 use metamus_i18n::t;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use gpui::Context;
 
 use metamus_core::{
-    scan_paths, Cover, RenameDone, ScanError, ScanResult, TagField, Track, TrackId,
+    scan_paths_with_progress, Cover, RenameDone, ScanError, ScanResult, TagField, Track, TrackId,
 };
 
 use crate::selection::{ClickKind, Selection};
@@ -196,6 +198,13 @@ impl ProcessStatus {
     }
 }
 
+/// Общий счётчик чтения файлов: фоновые сканы пишут, статус-бар читает.
+#[derive(Default)]
+struct ScanProgress {
+    done: AtomicUsize,
+    total: AtomicUsize,
+}
+
 /// Библиотека треков и текущее выделение.
 pub struct Library {
     tracks: Vec<Track>,
@@ -211,6 +220,8 @@ pub struct Library {
     /// Готовые результаты, ждущие своей очереди: применяем в порядке запуска,
     /// а не завершения, иначе поздний старый скан затрёт новый.
     pending_scans: std::collections::BTreeMap<u64, ScanResult>,
+    /// Прогресс всех идущих сканов: сколько файлов прочитано из скольких.
+    scan_progress: Arc<ScanProgress>,
     errors: Vec<ScanError>,
     process: Option<ProcessStatus>,
     /// Идёт фоновая запись тегов/обложек или откат: остальные изменения ждут.
@@ -238,6 +249,7 @@ impl Default for Library {
             next_scan: 0,
             next_scan_to_apply: 0,
             pending_scans: std::collections::BTreeMap::new(),
+            scan_progress: Arc::new(ScanProgress::default()),
             errors: Vec::new(),
             process: None,
             writing: false,
@@ -260,13 +272,40 @@ impl Library {
             return;
         }
         let scan_id = self.begin_scan();
+        let progress = self.scan_progress.clone();
+        let executor = cx.background_executor().clone();
+        // Пока идёт скан, раз в 100 мс перерисовываем строку состояния:
+        // счётчик живёт в атомиках, фоновый поток не трогает сущность.
+        cx.spawn(async move |this, cx| loop {
+            executor.timer(std::time::Duration::from_millis(100)).await;
+            let active = this
+                .update(cx, |model, cx| {
+                    cx.notify();
+                    model.active_scans > 0
+                })
+                .unwrap_or(false);
+            if !active {
+                break;
+            }
+        })
+        .detach();
         cx.notify();
 
         let first_path = paths.first().cloned().unwrap_or_default();
         cx.spawn(async move |this, cx| {
+            let mut seen = (0usize, 0usize);
+            let mut report = move |done: usize, total: usize| {
+                progress
+                    .done
+                    .fetch_add(done.saturating_sub(seen.0), Ordering::Relaxed);
+                progress
+                    .total
+                    .fetch_add(total.saturating_sub(seen.1), Ordering::Relaxed);
+                seen = (done, total);
+            };
             let mut result = cx
                 .background_executor()
-                .spawn(async move { scan_paths(&paths) })
+                .spawn(async move { scan_paths_with_progress(&paths, &mut report) })
                 .await;
             if result.tracks.is_empty() && result.errors.is_empty() {
                 result.errors.push(ScanError {
@@ -613,6 +652,18 @@ impl Library {
         }
         self.active_scans = self.active_scans.saturating_sub(1);
         self.loading = self.active_scans > 0;
+        if self.active_scans == 0 {
+            self.scan_progress.done.store(0, Ordering::Relaxed);
+            self.scan_progress.total.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Сколько файлов прочитано и сколько всего в идущих сканах.
+    pub fn scan_progress(&self) -> (usize, usize) {
+        (
+            self.scan_progress.done.load(Ordering::Relaxed),
+            self.scan_progress.total.load(Ordering::Relaxed),
+        )
     }
 
     /// Добавить прочитанные файлы к текущему списку.

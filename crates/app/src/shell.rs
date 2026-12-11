@@ -245,7 +245,15 @@ impl Shell {
         };
 
         let left = if loading {
-            t("common.reading-files").to_string()
+            let (done, total) = self.model.read(cx).scan_progress();
+            if total > 0 {
+                metamus_i18n::fill(
+                    t("ui.shell.reading-files-count"),
+                    &[("done", &(done)), ("total", &(total))],
+                )
+            } else {
+                t("common.reading-files").to_string()
+            }
         } else if total == 0 {
             t("ui.shell.no-files").to_string()
         } else {

@@ -40,6 +40,15 @@ impl ScanResult {
 
 /// Прочитать пути: папки обходятся рекурсивно, аудиофайлы читаются по одному.
 pub fn scan_paths(paths: &[PathBuf]) -> ScanResult {
+    scan_paths_with_progress(paths, &mut |_, _| {})
+}
+
+/// То же, но после каждого файла зовёт `progress(готово, всего)`: панель
+/// показывает, сколько ещё читать, и не выглядит зависшей на большой папке.
+pub fn scan_paths_with_progress(
+    paths: &[PathBuf],
+    progress: &mut dyn FnMut(usize, usize),
+) -> ScanResult {
     let mut files = Vec::new();
     for path in paths {
         // Абсолютные пути: их же показываем в панели «Файл» и будем писать теги.
@@ -50,6 +59,8 @@ pub fn scan_paths(paths: &[PathBuf]) -> ScanResult {
     files.dedup();
 
     let mut result = ScanResult::default();
+    let total = files.len();
+    progress(0, total);
     for (index, path) in files.iter().enumerate() {
         match read_track(path, index as u64 + 1) {
             Ok(track) => result.tracks.push(track),
@@ -58,6 +69,7 @@ pub fn scan_paths(paths: &[PathBuf]) -> ScanResult {
                 message,
             }),
         }
+        progress(index + 1, total);
     }
     result
 }

@@ -40,6 +40,7 @@ pub(crate) fn translate(lang: Lang, key: &'static str) -> &'static str {
         "common.language" => &[(Lang::En, "Language"), (Lang::Ru, "Язык")],
         "ui.shell.history-is-empty" => &[(Lang::En, "History is empty"), (Lang::Ru, "История пуста")],
         "common.and-more" => &[(Lang::En, "…and {} more"), (Lang::Ru, "…и ещё {}")],
+        "ui.shell.reading-files-count" => &[(Lang::En, "Reading files… {done} of {total}"), (Lang::Ru, "Читаю файлы… {done} из {total}")],
         "common.reading-files" => &[(Lang::En, "Reading files…"), (Lang::Ru, "Читаю файлы…")],
         "ui.shell.no-files" => &[(Lang::En, "no files"), (Lang::Ru, "нет файлов")],
         "ui.shell.count-of-total-selected" => &[(Lang::En, "{count} of {total} selected"), (Lang::Ru, "{count} из {total} выбрано")],
