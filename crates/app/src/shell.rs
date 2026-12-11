@@ -157,7 +157,12 @@ impl Shell {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 let report = this.model.update(cx, |model, cx| {
-                    let report = model.finish_undo(plan_index, outcome.tracks, outcome.report);
+                    let report = model.finish_undo(
+                        plan_index,
+                        outcome.tracks,
+                        outcome.report,
+                        outcome.remaining,
+                    );
                     cx.notify();
                     report
                 });

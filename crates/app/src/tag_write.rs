@@ -11,10 +11,10 @@ use std::path::PathBuf;
 
 use metamus_core::{
     read_cover, read_field, read_track, remove_cover, transform_cover, undo_renames, write_cover,
-    write_field, Cover, CoverOptions, TagField, Track, TrackId,
+    write_field, Cover, CoverOptions, RenameDone, TagField, Track, TrackId,
 };
 
-use crate::model::{CoverUndoItem, HistoryAction, UndoItem, UndoReport};
+use crate::model::{CoverUndo, CoverUndoItem, HistoryAction, UndoItem, UndoReport, WriteUndo};
 
 /// Файл, который не удалось записать. `track` и `path` нужны для отчёта,
 /// журнала и чтобы показать, какой именно трек пострадал.
@@ -120,6 +120,9 @@ pub struct CoverOutcome {
 pub struct UndoOutcome {
     pub tracks: Vec<Track>,
     pub report: UndoReport,
+    /// Первое действие, откатившееся не целиком: его остаток возвращается в
+    /// историю вместо всей операции. Более старые действия не трогали.
+    pub remaining: Option<(usize, HistoryAction)>,
 }
 
 /// Записать одно поле во все файлы пачки.
@@ -336,70 +339,95 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
 
 /// Откатить пачку действий в фоне. История ещё не тронута: модель обрежет её
 /// только после того, как эта функция вернёт результат.
+///
+/// Идём от новых действий к старым и останавливаемся на первом неполном:
+/// историю можно обрезать только с конца, и уже возвращённые файлы не должны
+/// попасть в повторный откат. Остаток этого действия уходит в `remaining`.
 pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
     let mut outcome = UndoOutcome::default();
 
-    for (label, action) in actions {
+    for (position, (label, action)) in actions.iter().enumerate() {
         outcome.report.actions.push(label.clone());
         match action {
             HistoryAction::Write(undo) => {
+                let mut left = Vec::new();
                 for item in &undo.items {
                     match write_field(&item.path, item.field, item.previous.as_deref()) {
                         Ok(()) => {
                             outcome.report.restored += 1;
-                            match read_track(&item.path, item.track.get()) {
-                                Ok(track) => outcome.tracks.push(track),
-                                Err(error) => outcome
-                                    .report
-                                    .errors
-                                    .push(format!("{}: {error}", item.path.display())),
-                            }
+                            reread(&mut outcome, &item.path, item.track);
                         }
-                        Err(error) => outcome
-                            .report
-                            .errors
-                            .push(format!("{}: {error}", item.path.display())),
+                        Err(error) => {
+                            outcome
+                                .report
+                                .errors
+                                .push(format!("{}: {error}", item.path.display()));
+                            left.push(item.clone());
+                        }
                     }
+                }
+                if !left.is_empty() {
+                    outcome.remaining =
+                        Some((position, HistoryAction::Write(WriteUndo { items: left })));
+                    break;
                 }
             }
             HistoryAction::Cover(undo) => {
+                let mut left = Vec::new();
                 for item in &undo.items {
                     match write_cover(&item.path, item.previous.as_ref()) {
                         Ok(()) => {
                             outcome.report.restored += 1;
-                            match read_track(&item.path, item.track.get()) {
-                                Ok(track) => outcome.tracks.push(track),
-                                Err(error) => outcome
-                                    .report
-                                    .errors
-                                    .push(format!("{}: {error}", item.path.display())),
-                            }
+                            reread(&mut outcome, &item.path, item.track);
                         }
-                        Err(error) => outcome
-                            .report
-                            .errors
-                            .push(format!("{}: {error}", item.path.display())),
+                        Err(error) => {
+                            outcome
+                                .report
+                                .errors
+                                .push(format!("{}: {error}", item.path.display()));
+                            left.push(item.clone());
+                        }
                     }
+                }
+                if !left.is_empty() {
+                    outcome.remaining =
+                        Some((position, HistoryAction::Cover(CoverUndo { items: left })));
+                    break;
                 }
             }
             HistoryAction::Rename(items) => {
                 let (restored, errors) = undo_renames(items);
                 outcome.report.restored += restored.len();
                 outcome.report.errors.extend(errors);
-                for item in restored {
-                    match read_track(&item.from, item.track.get()) {
-                        Ok(track) => outcome.tracks.push(track),
-                        Err(error) => outcome
-                            .report
-                            .errors
-                            .push(format!("{}: {error}", item.from.display())),
-                    }
+                for item in &restored {
+                    reread(&mut outcome, &item.from, item.track);
+                }
+                let left: Vec<RenameDone> = items
+                    .iter()
+                    .filter(|item| !restored.iter().any(|done| done.to == item.to))
+                    .cloned()
+                    .collect();
+                if !left.is_empty() {
+                    outcome.remaining = Some((position, HistoryAction::Rename(left)));
+                    break;
                 }
             }
         }
     }
 
     outcome
+}
+
+/// Перечитать трек после отката. Ошибка не отменяет сделанное, но попадает
+/// в отчёт: иначе модель осталась бы с устаревшими данными.
+fn reread(outcome: &mut UndoOutcome, path: &std::path::Path, track: TrackId) {
+    match read_track(path, track.get()) {
+        Ok(track) => outcome.tracks.push(track),
+        Err(error) => outcome
+            .report
+            .errors
+            .push(format!("{}: {error}", path.display())),
+    }
 }
 
 /// Перечитать трек после записи. Ошибка перечитывания не отменяет запись, но

@@ -513,10 +513,24 @@ impl Library {
         index: usize,
         tracks: Vec<Track>,
         report: UndoReport,
+        remaining: Option<(usize, HistoryAction)>,
     ) -> UndoReport {
-        if report.errors.is_empty() {
-            self.history.truncate(index);
-            self.history_revision = self.history_revision.wrapping_add(1);
+        match remaining {
+            // Всё откатилось: записи можно убрать.
+            None => {
+                self.history.truncate(index);
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
+            // Часть файлов не вернулась: оставляем только недоделанное действие
+            // и всё, что было до него. Уже откаченное сверху не повторяем.
+            Some((position, action)) => {
+                let keep = self.history.len().saturating_sub(position + 1);
+                if let Some(entry) = self.history.get_mut(keep) {
+                    entry.action = action;
+                }
+                self.history.truncate(keep + 1);
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
         }
         for track in tracks {
             self.replace_track(track);
@@ -1071,7 +1085,7 @@ mod tests {
         library.record_write(empty_write());
         assert_eq!(library.history_revision(), 1);
         let plan = library.prepare_undo(0, true).unwrap();
-        library.finish_undo(0, Vec::new(), UndoReport::default());
+        library.finish_undo(0, Vec::new(), UndoReport::default(), None);
         assert_eq!(library.history_revision(), 2);
         assert_eq!(plan.entries.len(), 1);
     }
@@ -1085,11 +1099,41 @@ mod tests {
             errors: vec!["a.flac: не перечитан".to_string()],
             ..UndoReport::default()
         };
-        library.finish_undo(plan.index, Vec::new(), report);
+        let remaining = Some((0, HistoryAction::Write(empty_write())));
+        library.finish_undo(plan.index, Vec::new(), report, remaining);
         // Ошибка отката не должна молча выкидывать запись из истории.
         assert_eq!(library.history_len(), 1);
-        assert_eq!(library.history_revision(), 1);
+        assert_eq!(library.history_revision(), 2);
         assert!(!library.is_writing());
+    }
+
+    #[test]
+    fn partial_undo_keeps_only_the_unfinished_action() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        library.record_write(WriteUndo {
+            items: vec![UndoItem {
+                track: TrackId::new(1),
+                path: PathBuf::from("/tmp/a.flac"),
+                field: TagField::Title,
+                previous: None,
+            }],
+        });
+        let plan = library.prepare_undo(0, false).unwrap();
+        let report = UndoReport {
+            errors: vec!["b.flac: занято".to_string()],
+            ..UndoReport::default()
+        };
+        // Верхнее действие откатилось, нижнее осталось с одним элементом.
+        let remaining = Some((1, HistoryAction::Cover(empty_cover())));
+        library.finish_undo(plan.index, Vec::new(), report, remaining);
+        assert_eq!(library.history_len(), 1);
+        assert!(matches!(
+            &library.history()[0].action,
+            HistoryAction::Cover(_)
+        ));
+        // Недоделанное действие снова последнее: его можно повторить.
+        assert!(library.prepare_undo(0, true).is_ok());
     }
 
     #[test]
@@ -1147,7 +1191,7 @@ mod tests {
                 .collect(),
             ..UndoReport::default()
         };
-        library.finish_undo(1, Vec::new(), report);
+        library.finish_undo(1, Vec::new(), report, None);
         assert_eq!(library.history_len(), 1);
         assert!(matches!(
             &library.history()[0].action,
