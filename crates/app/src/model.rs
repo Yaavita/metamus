@@ -345,16 +345,19 @@ impl Library {
         Ok(UndoPlan { index, entries })
     }
 
-    /// Применить результат фонового отката: теперь историю можно обрезать,
-    /// а треки — обновить. Возвращает отчёт для строки состояния и уведомления.
+    /// Применить результат фонового отката. Историю обрезаем только когда
+    /// откат прошёл целиком: при частичной ошибке запись остаётся, и её можно
+    /// повторить из меню. Возвращает отчёт для строки состояния.
     pub fn finish_undo(
         &mut self,
         index: usize,
         tracks: Vec<Track>,
         report: UndoReport,
     ) -> UndoReport {
-        self.history.truncate(index);
-        self.history_revision = self.history_revision.wrapping_add(1);
+        if report.errors.is_empty() {
+            self.history.truncate(index);
+            self.history_revision = self.history_revision.wrapping_add(1);
+        }
         for track in tracks {
             self.replace_track(track);
         }
@@ -835,6 +838,22 @@ mod tests {
         library.finish_undo(0, Vec::new(), UndoReport::default());
         assert_eq!(library.history_revision(), 2);
         assert_eq!(plan.entries.len(), 1);
+    }
+
+    #[test]
+    fn failed_undo_keeps_the_history_entry() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        let plan = library.prepare_undo(0, true).unwrap();
+        let report = UndoReport {
+            errors: vec!["a.flac: не перечитан".to_string()],
+            ..UndoReport::default()
+        };
+        library.finish_undo(plan.index, Vec::new(), report);
+        // Ошибка отката не должна молча выкидывать запись из истории.
+        assert_eq!(library.history_len(), 1);
+        assert_eq!(library.history_revision(), 1);
+        assert!(!library.is_writing());
     }
 
     #[test]

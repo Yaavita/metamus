@@ -342,8 +342,12 @@ pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
                     match write_field(&item.path, item.field, item.previous.as_deref()) {
                         Ok(()) => {
                             outcome.report.restored += 1;
-                            if let Ok(track) = read_track(&item.path, item.track.get()) {
-                                outcome.tracks.push(track);
+                            match read_track(&item.path, item.track.get()) {
+                                Ok(track) => outcome.tracks.push(track),
+                                Err(error) => outcome
+                                    .report
+                                    .errors
+                                    .push(format!("{}: {error}", item.path.display())),
                             }
                         }
                         Err(error) => outcome
@@ -358,8 +362,12 @@ pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
                     match write_cover(&item.path, item.previous.as_ref()) {
                         Ok(()) => {
                             outcome.report.restored += 1;
-                            if let Ok(track) = read_track(&item.path, item.track.get()) {
-                                outcome.tracks.push(track);
+                            match read_track(&item.path, item.track.get()) {
+                                Ok(track) => outcome.tracks.push(track),
+                                Err(error) => outcome
+                                    .report
+                                    .errors
+                                    .push(format!("{}: {error}", item.path.display())),
                             }
                         }
                         Err(error) => outcome
@@ -374,8 +382,12 @@ pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
                 outcome.report.restored += restored.len();
                 outcome.report.errors.extend(errors);
                 for item in restored {
-                    if let Ok(track) = read_track(&item.from, item.track.get()) {
-                        outcome.tracks.push(track);
+                    match read_track(&item.from, item.track.get()) {
+                        Ok(track) => outcome.tracks.push(track),
+                        Err(error) => outcome
+                            .report
+                            .errors
+                            .push(format!("{}: {error}", item.from.display())),
                     }
                 }
             }
