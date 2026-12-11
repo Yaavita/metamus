@@ -10,8 +10,8 @@ use metamus_i18n::t;
 use std::path::PathBuf;
 
 use metamus_core::{
-    read_cover, read_field, read_track, remove_cover, transform_cover, undo_renames, write_cover,
-    write_field, Cover, CoverOptions, RenameDone, TagField, Track, TrackId,
+    read_cover, read_field, read_track, redo_renames, remove_cover, transform_cover, undo_renames,
+    write_cover, write_field, Cover, CoverOptions, RenameDone, TagField, Track, TrackId,
 };
 
 use crate::model::{CoverUndo, CoverUndoItem, HistoryAction, UndoItem, UndoReport, WriteUndo};
@@ -125,6 +125,14 @@ pub struct UndoOutcome {
     pub remaining: Option<(usize, HistoryAction)>,
 }
 
+/// Результат повтора: обновлённые треки, отчёт и недоделанный остаток.
+#[derive(Debug, Default)]
+pub struct RedoOutcome {
+    pub tracks: Vec<Track>,
+    pub report: UndoReport,
+    pub remaining: Option<HistoryAction>,
+}
+
 /// Записать одно поле во все файлы пачки.
 ///
 /// `None` — удалить поле. Ошибка одного файла не мешает остальным: он просто
@@ -156,6 +164,7 @@ pub fn write_tag_value(
                     path: path.clone(),
                     field,
                     previous,
+                    next: value.clone(),
                 });
                 push_updated(&mut outcome.tracks, &mut outcome.report, *track, path);
             }
@@ -202,6 +211,7 @@ pub fn write_tag_fields(
                         path: path.clone(),
                         field: *field,
                         previous,
+                        next: Some(value.to_string()),
                     });
                 }
                 Err(error) => errors.push(format!("{}: {error}", field.label())),
@@ -240,6 +250,7 @@ pub fn apply_cover(targets: &[(TrackId, PathBuf)], cover: &Cover) -> CoverOutcom
                     track: *track,
                     path: path.clone(),
                     previous,
+                    next: Some(cover.clone()),
                 });
                 push_updated(&mut outcome.tracks, &mut outcome.report, *track, path);
             }
@@ -266,6 +277,7 @@ pub fn remove_covers(targets: &[(TrackId, PathBuf)]) -> CoverOutcome {
                     track: *track,
                     path: path.clone(),
                     previous: Some(previous),
+                    next: None,
                 });
                 push_updated(&mut outcome.tracks, &mut outcome.report, *track, path);
             }
@@ -323,6 +335,7 @@ pub fn resize_covers(targets: &[(TrackId, PathBuf)], options: &CoverOptions) -> 
                     track: *track,
                     path: path.clone(),
                     previous: Some(previous),
+                    next: Some(next),
                 });
                 push_updated(&mut outcome.tracks, &mut outcome.report, *track, path);
             }
@@ -355,7 +368,12 @@ pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
                     match write_field(&item.path, item.field, item.previous.as_deref()) {
                         Ok(()) => {
                             outcome.report.restored += 1;
-                            reread(&mut outcome, &item.path, item.track);
+                            reread(
+                                &mut outcome.tracks,
+                                &mut outcome.report,
+                                &item.path,
+                                item.track,
+                            );
                         }
                         Err(error) => {
                             outcome
@@ -378,7 +396,12 @@ pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
                     match write_cover(&item.path, item.previous.as_ref()) {
                         Ok(()) => {
                             outcome.report.restored += 1;
-                            reread(&mut outcome, &item.path, item.track);
+                            reread(
+                                &mut outcome.tracks,
+                                &mut outcome.report,
+                                &item.path,
+                                item.track,
+                            );
                         }
                         Err(error) => {
                             outcome
@@ -400,7 +423,12 @@ pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
                 outcome.report.restored += restored.len();
                 outcome.report.errors.extend(errors);
                 for item in &restored {
-                    reread(&mut outcome, &item.from, item.track);
+                    reread(
+                        &mut outcome.tracks,
+                        &mut outcome.report,
+                        &item.from,
+                        item.track,
+                    );
                 }
                 let left: Vec<RenameDone> = items
                     .iter()
@@ -418,15 +446,100 @@ pub fn restore_actions(actions: &[(String, HistoryAction)]) -> UndoOutcome {
     outcome
 }
 
+/// Повторить отменённое действие: пишем значения, сохранённые в журнале
+/// рядом с прежними. Ошибки одного файла не мешают остальным.
+pub fn redo_actions(label: &str, action: &HistoryAction) -> RedoOutcome {
+    let mut outcome = RedoOutcome::default();
+    outcome.report.actions.push(label.to_string());
+    match action {
+        HistoryAction::Write(undo) => {
+            let mut left = Vec::new();
+            for item in &undo.items {
+                match write_field(&item.path, item.field, item.next.as_deref()) {
+                    Ok(()) => {
+                        outcome.report.restored += 1;
+                        reread(
+                            &mut outcome.tracks,
+                            &mut outcome.report,
+                            &item.path,
+                            item.track,
+                        );
+                    }
+                    Err(error) => {
+                        outcome
+                            .report
+                            .errors
+                            .push(format!("{}: {error}", item.path.display()));
+                        left.push(item.clone());
+                    }
+                }
+            }
+            if !left.is_empty() {
+                outcome.remaining = Some(HistoryAction::Write(WriteUndo { items: left }));
+            }
+        }
+        HistoryAction::Cover(undo) => {
+            let mut left = Vec::new();
+            for item in &undo.items {
+                match write_cover(&item.path, item.next.as_ref()) {
+                    Ok(()) => {
+                        outcome.report.restored += 1;
+                        reread(
+                            &mut outcome.tracks,
+                            &mut outcome.report,
+                            &item.path,
+                            item.track,
+                        );
+                    }
+                    Err(error) => {
+                        outcome
+                            .report
+                            .errors
+                            .push(format!("{}: {error}", item.path.display()));
+                        left.push(item.clone());
+                    }
+                }
+            }
+            if !left.is_empty() {
+                outcome.remaining = Some(HistoryAction::Cover(CoverUndo { items: left }));
+            }
+        }
+        HistoryAction::Rename(items) => {
+            let (redone, errors) = redo_renames(items);
+            outcome.report.restored += redone.len();
+            outcome.report.errors.extend(errors);
+            for item in &redone {
+                reread(
+                    &mut outcome.tracks,
+                    &mut outcome.report,
+                    &item.to,
+                    item.track,
+                );
+            }
+            let left: Vec<RenameDone> = items
+                .iter()
+                .filter(|item| !redone.iter().any(|done| done.to == item.to))
+                .cloned()
+                .collect();
+            if !left.is_empty() {
+                outcome.remaining = Some(HistoryAction::Rename(left));
+            }
+        }
+    }
+    outcome
+}
+
 /// Перечитать трек после отката. Ошибка не отменяет сделанное, но попадает
 /// в отчёт: иначе модель осталась бы с устаревшими данными.
-fn reread(outcome: &mut UndoOutcome, path: &std::path::Path, track: TrackId) {
+fn reread(
+    tracks: &mut Vec<Track>,
+    report: &mut UndoReport,
+    path: &std::path::Path,
+    track: TrackId,
+) {
     match read_track(path, track.get()) {
-        Ok(track) => outcome.tracks.push(track),
-        Err(error) => outcome
-            .report
-            .errors
-            .push(format!("{}: {error}", path.display())),
+        Ok(track) => tracks.push(track),
+        Err(error) => report.errors.push(format!("{}: {error}", path.display())),
     }
 }
 

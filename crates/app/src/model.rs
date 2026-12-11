@@ -52,13 +52,16 @@ impl SortKey {
     }
 }
 
-/// Одна запись в файл, которую можно отменить: поле, путь и прежнее значение.
+/// Одна запись в файл, которую можно отменить и повторить: поле, путь,
+/// прежнее и новое значение.
 #[derive(Debug, Clone)]
 pub struct UndoItem {
     pub track: TrackId,
     pub path: PathBuf,
     pub field: TagField,
     pub previous: Option<String>,
+    /// Что записали; `None` — поле удалили.
+    pub next: Option<String>,
 }
 
 /// Последняя операция записи. Пиксель может задеть несколько файлов сразу,
@@ -75,13 +78,15 @@ impl WriteUndo {
     }
 }
 
-/// Обложка файла до операции — её можно вернуть.
+/// Обложка файла до и после операции: отмена вернёт прежнюю, повтор — новую.
 #[derive(Debug, Clone)]
 pub struct CoverUndoItem {
     pub track: TrackId,
     pub path: PathBuf,
     /// `None` — до операции обложки не было; отмена её удалит.
     pub previous: Option<Cover>,
+    /// `None` — операция удалила обложку; повтор снова её удалит.
+    pub next: Option<Cover>,
 }
 
 /// Последняя операция с обложками: уменьшение или удаление пачкой.
@@ -342,14 +347,17 @@ pub struct Library {
     writing: bool,
     /// Последний статус записи: «сохраняю…», «отменяю…» или итог пачки.
     write_status: Option<String>,
-    /// Последние действия, новые в конце. Хранится не больше [`HISTORY_LIMIT`].
+    /// Последние действия, новые в конце. Хранится не больше
+    /// `history_limit` (настройка «История»).
     history: Vec<HistoryEntry>,
+    /// Отменённые действия: последнее отменённое — в конце, оно повторится
+    /// первым. Новая запись очищает стек.
+    redo: Vec<HistoryEntry>,
+    /// Сколько действий хранить; берётся из настроек.
+    history_limit: usize,
     /// Меняется при любом изменении истории: по нему Shell пересобирает меню.
     history_revision: u64,
 }
-
-/// Сколько действий хранит история.
-pub const HISTORY_LIMIT: usize = 20;
 
 impl Default for Library {
     fn default() -> Self {
@@ -369,6 +377,8 @@ impl Default for Library {
             writing: false,
             write_status: None,
             history: Vec::new(),
+            redo: Vec::new(),
+            history_limit: crate::settings::DEFAULT_HISTORY_LIMIT,
             history_revision: 0,
         }
     }
@@ -534,14 +544,19 @@ impl Library {
         remaining: Option<(usize, HistoryAction)>,
     ) -> UndoReport {
         match remaining {
-            // Всё откатилось: записи можно убрать.
+            // Всё откатилось: записи уходят в стек повтора, от старого к новому
+            // сверху, чтобы первым повторилось самое старое отменённое.
             None => {
-                self.history.truncate(index);
+                let undone: Vec<HistoryEntry> = self.history.drain(index..).collect();
+                for entry in undone.into_iter().rev() {
+                    self.redo.push(entry);
+                }
                 self.history_revision = self.history_revision.wrapping_add(1);
             }
             // Часть файлов не вернулась: оставляем только недоделанное действие
             // и всё, что было до него. Уже откаченное сверху не повторяем.
             Some((position, action)) => {
+                self.redo.clear();
                 let keep = self.history.len().saturating_sub(position + 1);
                 if let Some(entry) = self.history.get_mut(keep) {
                     entry.action = action;
@@ -559,6 +574,72 @@ impl Library {
         self.writing = false;
         self.write_status = Some(report.summary());
         report
+    }
+
+    /// Подготовить повтор последнего отменённого действия.
+    pub fn prepare_redo(&mut self) -> Result<(String, HistoryAction), String> {
+        if self.writing {
+            return Err(t("ui.model.a-write-is-in-progress-wait").to_string());
+        }
+        let Some(entry) = self.redo.last() else {
+            return Err(t("ui.model.nothing-to-redo").to_string());
+        };
+        let plan = (entry.label(), entry.action.clone());
+        self.writing = true;
+        self.write_status = Some(t("ui.model.redoing").to_string());
+        Ok(plan)
+    }
+
+    /// Применить результат повтора: при успехе действие возвращается в историю,
+    /// при частичной ошибке в стеке остаётся только его остаток.
+    pub fn finish_redo(
+        &mut self,
+        remaining: Option<HistoryAction>,
+        tracks: Vec<Track>,
+        report: UndoReport,
+    ) -> UndoReport {
+        match remaining {
+            None => {
+                if let Some(mut entry) = self.redo.pop() {
+                    entry.detail = None;
+                    self.history.push(entry);
+                    if self.history.len() > self.history_limit {
+                        self.history.remove(0);
+                    }
+                }
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
+            Some(action) => {
+                if let Some(entry) = self.redo.last_mut() {
+                    entry.action = action;
+                    entry.label = history_label(&entry.action);
+                    entry.detail = None;
+                }
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
+        }
+        for track in tracks {
+            self.replace_track(track);
+        }
+        self.writing = false;
+        self.write_status = Some(report.summary());
+        report
+    }
+
+    /// Стек повтора, ближайшее к повтору действие — последним.
+    pub fn redo(&self) -> &[HistoryEntry] {
+        &self.redo
+    }
+
+    /// Новый лимит истории: лишнее отрезаем сразу, с обоих концов.
+    pub fn set_history_limit(&mut self, limit: usize) {
+        self.history_limit = limit.max(1);
+        while self.history.len() > self.history_limit {
+            self.history.remove(0);
+        }
+        while self.redo.len() > self.history_limit {
+            self.redo.remove(0);
+        }
     }
 
     /// Вся история действий, старые записи первыми.
@@ -581,8 +662,10 @@ impl Library {
         label: HistoryLabel,
         detail: Option<Message>,
     ) {
+        // Новое действие делает будущее перевёрнутого прошлого неактуальным.
+        self.redo.clear();
         self.history.push(HistoryEntry::new(action, label, detail));
-        if self.history.len() > HISTORY_LIMIT {
+        if self.history.len() > self.history_limit {
             self.history.remove(0);
         }
         self.history_revision = self.history_revision.wrapping_add(1);
@@ -1138,16 +1221,35 @@ mod tests {
                 path: PathBuf::from(format!("/tmp/metamus-history-{index}.flac")),
                 field: fields[index as usize % fields.len()],
                 previous: None,
+                next: None,
             }));
         }
 
-        assert_eq!(library.history_len(), HISTORY_LIMIT);
+        let limit = crate::settings::DEFAULT_HISTORY_LIMIT;
+        assert_eq!(library.history_len(), limit);
         // Первые пять записей вытеснены, порядок оставшихся сохранён.
         assert_eq!(library.history()[0].label(), "Tags · 1 · Artist");
-        assert_eq!(
-            library.history()[HISTORY_LIMIT - 1].label(),
-            "Tags · 1 · Title"
-        );
+        assert_eq!(library.history()[limit - 1].label(), "Tags · 1 · Title");
+    }
+
+    #[test]
+    fn undo_moves_the_entry_to_redo_and_redo_returns_it() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        let plan = library.prepare_undo(0, true).unwrap();
+        library.finish_undo(plan.index, Vec::new(), UndoReport::default(), None);
+        assert_eq!(library.history_len(), 0);
+        assert_eq!(library.redo().len(), 1);
+
+        let (_, action) = library.prepare_redo().unwrap();
+        let report = UndoReport {
+            actions: vec!["Tags · 0".to_string()],
+            ..UndoReport::default()
+        };
+        library.finish_redo(None, Vec::new(), report);
+        assert_eq!(library.history_len(), 1);
+        assert_eq!(library.redo().len(), 0);
+        assert!(matches!(action, HistoryAction::Write(_)));
     }
 
     #[test]
@@ -1189,6 +1291,7 @@ mod tests {
                 path: PathBuf::from("/tmp/a.flac"),
                 field: TagField::Title,
                 previous: None,
+                next: None,
             }],
         });
         let plan = library.prepare_undo(0, false).unwrap();

@@ -553,6 +553,7 @@ impl ToolsPanel {
                             path: item.path.clone(),
                             field: item.field,
                             previous: item.previous.clone(),
+                            next: item.next.clone(),
                         });
                     }
                 }

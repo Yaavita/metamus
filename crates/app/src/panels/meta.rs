@@ -2267,10 +2267,12 @@ fn open_cover_in_preview(track: Track, window: &mut Window, cx: &mut Context<Met
     else {
         return;
     };
-    if let Err(error) = Command::new("qlmanage").arg("-p").arg(path).spawn() {
+    // LaunchServices открывает картинку в Preview, как двойной клик в Finder:
+    // без qlmanage и без дополнительных разрешений.
+    if let Err(error) = Command::new("open").arg(path).spawn() {
         window.push_notification(
             metamus_i18n::fill(
-                t("ui.meta.could-not-open-quick-look-error"),
+                t("ui.meta.could-not-open-file-error"),
                 &[("error", &(error))],
             ),
             cx,
@@ -3015,10 +3017,10 @@ impl DiscogsDialog {
         let Some(image) = self.selected_image.and_then(|index| self.images.get(index)) else {
             return;
         };
-        if let Err(error) = Command::new("qlmanage").arg("-p").arg(&image.path).spawn() {
+        if let Err(error) = Command::new("open").arg(&image.path).spawn() {
             window.push_notification(
                 metamus_i18n::fill(
-                    t("ui.meta.could-not-open-quick-look-error"),
+                    t("ui.meta.could-not-open-file-error"),
                     &[("error", &(error))],
                 ),
                 cx,

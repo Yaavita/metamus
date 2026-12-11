@@ -88,6 +88,11 @@ impl LyricsSource {
     }
 }
 
+/// Сколько действий истории хранить по умолчанию.
+pub const DEFAULT_HISTORY_LIMIT: usize = 20;
+/// Верхняя граница настройки истории: больше незачем держать в памяти.
+pub const MAX_HISTORY_LIMIT: usize = 200;
+
 /// Сколько файлов конвертировать одновременно, если ключа в конфиге нет.
 pub const DEFAULT_CONVERSION_THREADS: usize = 4;
 /// Верхняя граница настройки «Потоков конвертации».
@@ -261,8 +266,10 @@ pub struct Settings {
     pub close_discogs_after_apply: bool,
     /// Как показывать даты в «Мете» (в файл пишется ISO).
     pub date_format: DateFormat,
-    /// Язык интерфейса; меняется из меню «Metamus → Язык».
+    /// Язык интерфейса; меняется в настройках.
     pub language: Lang,
+    /// Сколько последних действий хранить для отмены и повтора.
+    pub history_limit: usize,
 }
 
 impl Default for Settings {
@@ -276,6 +283,7 @@ impl Default for Settings {
             close_discogs_after_apply: true,
             date_format: DateFormat::default(),
             language: Lang::En,
+            history_limit: DEFAULT_HISTORY_LIMIT,
         }
     }
 }
@@ -299,6 +307,7 @@ impl Settings {
                 }
                 "date_format" => settings.date_format = DateFormat::from_key(value),
                 "language" => settings.language = Lang::from_key(value),
+                "history_limit" => settings.history_limit = parse_history_limit(value),
                 "hidden_tags" => {
                     for key in value
                         .split(',')
@@ -336,7 +345,7 @@ impl Settings {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "source={}\nlist_on_right={}\nhidden_tags={}\nconversion_threads={}\nverify_after_conversion={}\nclose_discogs_after_apply={}\ndate_format={}\nlanguage={}\n",
+            "source={}\nlist_on_right={}\nhidden_tags={}\nconversion_threads={}\nverify_after_conversion={}\nclose_discogs_after_apply={}\ndate_format={}\nlanguage={}\nhistory_limit={}\n",
             self.source.key(),
             if self.list_on_right { 1 } else { 0 },
             hidden,
@@ -344,7 +353,8 @@ impl Settings {
             if self.verify_after_conversion { 1 } else { 0 },
             if self.close_discogs_after_apply { 1 } else { 0 },
             self.date_format.key(),
-            self.language.key()
+            self.language.key(),
+            self.history_limit
         )
     }
 
@@ -425,6 +435,15 @@ fn is_true(value: &str) -> bool {
 
 /// Число потоков конвертации: диапазон 1..=8; мусор даёт значение по
 /// умолчанию, выход за границы подрезаем, чтобы панель не повисла.
+/// Лимит истории: диапазон 1..=MAX; мусор даёт значение по умолчанию.
+fn parse_history_limit(value: &str) -> usize {
+    value
+        .trim()
+        .parse::<usize>()
+        .map(|limit| limit.clamp(1, MAX_HISTORY_LIMIT))
+        .unwrap_or(DEFAULT_HISTORY_LIMIT)
+}
+
 fn parse_threads(value: &str) -> usize {
     value
         .trim()
@@ -474,6 +493,11 @@ pub fn close_discogs_after_apply() -> bool {
 /// Язык интерфейса из настроек.
 pub fn language() -> Lang {
     current_settings().language
+}
+
+/// Сколько действий истории хранить.
+pub fn history_limit() -> usize {
+    current_settings().history_limit
 }
 
 fn store(settings: Settings) -> Result<(), String> {
@@ -818,6 +842,18 @@ impl SettingsWindow {
         self.persist(next, cx);
     }
 
+    fn set_history_limit(&mut self, limit: usize, cx: &mut Context<Self>) {
+        if self.settings.history_limit == limit {
+            return;
+        }
+        let next = Settings {
+            history_limit: limit,
+            ..self.settings
+        };
+        self.persist(next, cx);
+        crate::apply_history_limit(cx, limit);
+    }
+
     fn set_language(&mut self, language: Lang, cx: &mut Context<Self>) {
         if self.settings.language == language {
             return;
@@ -1053,6 +1089,17 @@ impl SettingsWindow {
             ));
         }
 
+        let mut history = h_flex().gap_1().items_center();
+        for limit in [10usize, 20, 50, 100] {
+            history = history.child(chip(
+                ElementId::Name(format!("settings-history-{limit}").into()),
+                format!("{limit}"),
+                self.settings.history_limit == limit,
+                cx.listener(move |this, _, _, cx| this.set_history_limit(limit, cx)),
+                cx,
+            ));
+        }
+
         let mut sides = h_flex().gap_1().items_center();
         for on_right in [false, true] {
             sides = sides.child(chip(
@@ -1086,6 +1133,12 @@ impl SettingsWindow {
                 t("common.language"),
                 Some(t("ui.settings.language-hint")),
                 languages,
+                theme,
+            ))
+            .child(settings_row(
+                t("ui.settings.history"),
+                Some(t("ui.settings.history-hint")),
+                history,
                 theme,
             ))
             .child(settings_row(
@@ -1879,7 +1932,7 @@ mod tests {
         let text = Settings::default().config_text();
         assert_eq!(
             text,
-            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
+            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\nhistory_limit=20\n"
         );
         assert!(!text.contains("cover_"));
     }
@@ -1948,7 +2001,7 @@ mod tests {
         assert_eq!(settings.hidden_tags.count_ones(), 5);
         assert_eq!(
             settings.config_text(),
-            "source=all\nlist_on_right=0\nhidden_tags=title,mood,conductor,media_type,credits\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
+            "source=all\nlist_on_right=0\nhidden_tags=title,mood,conductor,media_type,credits\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\nhistory_limit=20\n"
         );
         assert_eq!(
             Settings::parse(&settings.config_text()).hidden_tags,
@@ -2090,7 +2143,7 @@ mod tests {
         assert_eq!(settings.hidden_tags, 0);
         assert_eq!(
             settings.config_text(),
-            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
+            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\nhistory_limit=20\n"
         );
     }
 
@@ -2127,7 +2180,7 @@ mod tests {
         let text = Settings::parse("discogs_token=SECRET123\ntoken=SECRET123\n").config_text();
         assert_eq!(
             text,
-            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\n"
+            "source=all\nlist_on_right=0\nhidden_tags=\nconversion_threads=4\nverify_after_conversion=1\nclose_discogs_after_apply=1\ndate_format=dmy\nlanguage=en\nhistory_limit=20\n"
         );
         assert!(!text.contains("SECRET123"), "{text}");
         assert!(!text.contains("token"), "{text}");
