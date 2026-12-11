@@ -1140,16 +1140,16 @@ impl Render for RippingPanel {
                         cx,
                     ));
                 }
-                quality_section = quality_section
-                    .child(option_row(t("ui.ripping.quality"), row, &theme))
-                    .child(
-                        div()
-                            .w_full()
-                            .whitespace_normal()
-                            .text_size(px(10.5))
-                            .text_color(theme.muted_foreground)
-                            .child(aac_quality_note(aac_quality, verify)),
-                    );
+                // Заголовок секции уже говорит «Качество»: второй такой
+                // подписи не нужно, а True VBR назван в примечании.
+                quality_section = quality_section.child(row).child(
+                    div()
+                        .w_full()
+                        .whitespace_normal()
+                        .text_size(px(10.5))
+                        .text_color(theme.muted_foreground)
+                        .child(aac_quality_note(aac_quality, verify)),
+                );
             }
             TargetFormat::Mp3 => {
                 let mut row = h_flex().w_full().gap_1().flex_wrap();
