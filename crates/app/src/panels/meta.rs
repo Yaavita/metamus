@@ -46,9 +46,11 @@ use crate::settings;
 use crate::tag_write::{self, CoverOutcome, TagOutcome};
 use crate::theme;
 
-/// Обложка в панели — компактный квадрат без обрезки: крупно её открывает
-/// кнопка «Просмотр» (Quick Look). Так картинка не вытесняет поля тегов.
-const COVER_INLINE: f32 = 168.;
+/// Крупная обложка в панели: квадрат без обрезки.
+const COVER_LARGE: f32 = 360.;
+/// Потолок большой обложки по высоте: на широкой панели ширина обложки
+/// упирается сюда, иначе квадрат выше окна.
+const COVER_LARGE_MAX: f32 = 440.;
 /// Колонка подписи в тегах: на панели 300 px длинные названия не режутся.
 const META_LABEL_WIDTH: f32 = 104.;
 /// Кэш поиска Discogs на сессию: ключ — нормализованные artist|title|album.
@@ -1587,8 +1589,8 @@ impl Render for MetaPanel {
 
         let side = self
             .cover_side
-            .unwrap_or(px(COVER_INLINE))
-            .min(px(COVER_INLINE));
+            .unwrap_or(px(COVER_LARGE))
+            .min(px(COVER_LARGE_MAX));
         let measure = {
             let view = cx.entity().downgrade();
             canvas(
