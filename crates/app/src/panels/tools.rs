@@ -1257,7 +1257,7 @@ fn labeled_input(label: &'static str, state: &Entity<InputState>, theme: &Theme)
     h_flex()
         .gap_2()
         .items_center()
-        .child(field_label(label, theme))
+        .child(field_label(t(label), theme))
         .child(
             div()
                 .flex_1()
