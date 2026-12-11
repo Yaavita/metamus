@@ -2565,8 +2565,9 @@ impl DiscogsDialog {
         self.status = None;
         self.format_filter = None;
         self.load_thumbs(cx);
-        let first = self.results[0].release.id;
-        self.select(first, cx);
+        // Релиз не выбираем сами: широкий запрос часто даёт чужие группы
+        // первыми, и подготовленные к записи поля были бы чужими. Пока
+        // пользователь не кликнул по релизу, применять нечего.
         cx.notify();
     }
 
