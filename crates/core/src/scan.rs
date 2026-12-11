@@ -40,16 +40,29 @@ impl ScanResult {
 
 /// Прочитать пути: папки обходятся рекурсивно, аудиофайлы читаются по одному.
 pub fn scan_paths(paths: &[PathBuf]) -> ScanResult {
+    scan_paths_with_progress(paths, &mut |_, _| {})
+}
+
+/// То же, но после каждого файла зовёт `progress(готово, всего)`: панель
+/// показывает, сколько ещё читать, и не выглядит зависшей на большой папке.
+pub fn scan_paths_with_progress(
+    paths: &[PathBuf],
+    progress: &mut dyn FnMut(usize, usize),
+) -> ScanResult {
     let mut files = Vec::new();
     for path in paths {
         // Абсолютные пути: их же показываем в панели «Файл» и будем писать теги.
         let path = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-        collect_files(&path, &mut files, 0);
+        // Обход сетевой папки тоже долгий: показываем число найденных файлов
+        // ещё до чтения тегов, иначе окно выглядит зависшим.
+        collect_files(&path, &mut files, 0, progress);
     }
     files.sort();
     files.dedup();
 
     let mut result = ScanResult::default();
+    let total = files.len();
+    progress(0, total);
     for (index, path) in files.iter().enumerate() {
         match read_track(path, index as u64 + 1) {
             Ok(track) => result.tracks.push(track),
@@ -58,6 +71,7 @@ pub fn scan_paths(paths: &[PathBuf]) -> ScanResult {
                 message,
             }),
         }
+        progress(index + 1, total);
     }
     result
 }
@@ -211,7 +225,12 @@ fn extract_cover(tag: &lofty::tag::Tag, path: &Path) -> Option<(String, u64)> {
     Some((out.display().to_string(), bytes.len() as u64))
 }
 
-fn collect_files(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+fn collect_files(
+    path: &Path,
+    out: &mut Vec<PathBuf>,
+    depth: usize,
+    progress: &mut dyn FnMut(usize, usize),
+) {
     // Глубже восьми уровней не лезем: это музыка, а не файловая система.
     if depth > 8 {
         return;
@@ -236,10 +255,11 @@ fn collect_files(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
             .collect();
         children.sort();
         for child in children {
-            collect_files(&child, out, depth + 1);
+            collect_files(&child, out, depth + 1, progress);
         }
     } else if metadata.is_file() && is_audio(path) {
         out.push(path.to_path_buf());
+        progress(0, out.len());
     }
 }
 

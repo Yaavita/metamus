@@ -15,7 +15,7 @@ use crate::panels::{
     close_button, FilesPanel, LyricsPanel, MetaPanel, RippingPanel, SpectrumPanel,
 };
 use crate::settings;
-use crate::tag_write::restore_actions;
+use crate::tag_write::{redo_actions, restore_actions};
 use crate::theme;
 
 /// Единый вид поповеров статус-бара.
@@ -41,7 +41,11 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let model = cx.new(|_| Library::new());
+        let model = cx.new(|_| {
+            let mut model = Library::new();
+            model.set_history_limit(crate::settings::history_limit());
+            model
+        });
         let files = cx.new(|cx| FilesPanel::new(model.clone(), cx));
         let meta = cx.new(|cx| MetaPanel::new(model.clone(), cx));
         let text = cx.new(|cx| LyricsPanel::new(model.clone(), cx));
@@ -55,7 +59,10 @@ impl Shell {
             let revision = this.model.read(cx).history_revision();
             if revision != this.menu_history_revision {
                 this.menu_history_revision = revision;
-                let menus = crate::menus::build(this.model.read(cx).history());
+                let menus = {
+                    let model = this.model.read(cx);
+                    crate::menus::build(model.history(), model.redo())
+                };
                 cx.set_menus(menus);
             }
             cx.notify();
@@ -101,9 +108,29 @@ impl Shell {
         cx.notify();
     }
 
+    /// Смена языка: готовый статус написан на старом языке, убираем его.
+    pub fn clear_status(&mut self, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| {
+            model.clear_status();
+            cx.notify();
+        });
+    }
+
+    /// Новый лимит истории: отрезать лишнее и пересобрать меню.
+    pub fn set_history_limit(&mut self, limit: usize, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| {
+            model.set_history_limit(limit);
+            cx.notify();
+        });
+        self.rebuild_menus(cx);
+    }
+
     /// Пересобрать строку меню (смена языка или истории действий).
     pub fn rebuild_menus(&mut self, cx: &mut Context<Self>) {
-        let menus = crate::menus::build(self.model.read(cx).history());
+        let menus = {
+            let model = self.model.read(cx);
+            crate::menus::build(model.history(), model.redo())
+        };
         self.menu_history_revision = self.model.read(cx).history_revision();
         cx.set_menus(menus);
     }
@@ -121,6 +148,12 @@ impl Shell {
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         self.model
             .update(cx, |model, cx| model.open_paths(paths, cx));
+    }
+
+    /// Перетащенные пути добавляются к открытому списку.
+    pub fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.model
+            .update(cx, |model, cx| model.add_paths(paths, cx));
     }
 
     /// Отменить шаг истории. Сам откат пишет файлы в фоне, история обрезается
@@ -149,7 +182,12 @@ impl Shell {
                 .await;
             this.update_in(cx, |this, window, cx| {
                 let report = this.model.update(cx, |model, cx| {
-                    let report = model.finish_undo(plan_index, outcome.tracks, outcome.report);
+                    let report = model.finish_undo(
+                        plan_index,
+                        outcome.tracks,
+                        outcome.report,
+                        outcome.remaining,
+                    );
                     cx.notify();
                     report
                 });
@@ -173,6 +211,47 @@ impl Shell {
             return;
         };
         self.undo_history(index, window, cx);
+    }
+
+    /// Повторить последнее отменённое действие (⇧⌘Z).
+    pub fn redo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = match self.model.update(cx, |model, cx| {
+            let plan = model.prepare_redo();
+            if plan.is_ok() {
+                cx.notify();
+            }
+            plan
+        }) {
+            Ok(plan) => plan,
+            Err(error) => {
+                window.push_notification(error, cx);
+                return;
+            }
+        };
+        let (label, action) = plan;
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { redo_actions(&label, &action) })
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                let report = this.model.update(cx, |model, cx| {
+                    let report =
+                        model.finish_redo(outcome.remaining, outcome.tracks, outcome.report);
+                    cx.notify();
+                    report
+                });
+                let mut message = report.summary();
+                if let Some(error) = report.errors.first() {
+                    message.push_str(&format!(" — {error}"));
+                }
+                window.push_notification(message, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Иконки-переключатели панелей в нижней строке (как в Zed).
@@ -245,7 +324,15 @@ impl Shell {
         };
 
         let left = if loading {
-            t("common.reading-files").to_string()
+            let (done, total) = self.model.read(cx).scan_progress();
+            if total > 0 {
+                metamus_i18n::fill(
+                    t("ui.shell.reading-files-count"),
+                    &[("done", &(done)), ("total", &(total))],
+                )
+            } else {
+                t("common.reading-files").to_string()
+            }
         } else if total == 0 {
             t("ui.shell.no-files").to_string()
         } else {
@@ -564,7 +651,7 @@ impl Render for Shell {
                 this.child(div().absolute().inset_0().child(layer))
             })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
-                this.open_paths(paths.paths().to_vec(), cx);
+                this.add_paths(paths.paths().to_vec(), cx);
             }))
     }
 }

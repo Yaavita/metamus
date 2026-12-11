@@ -31,15 +31,17 @@ pub use lyrics::{
     search_ovh as search_lyrics_ovh, LyricsHit,
 };
 pub use module::{Module, MODULE_TABS};
-pub use scan::{read_track, scan_paths, ScanError, ScanResult, AUDIO_EXTENSIONS};
+pub use scan::{
+    read_track, scan_paths, scan_paths_with_progress, ScanError, ScanResult, AUDIO_EXTENSIONS,
+};
 pub use sidebar::SidebarSide;
 pub use tools::{
     apply_field_edits, apply_renames, csv_header, csv_import_plan, escape_field, export_csv,
-    numbering_plan, parse_csv, rename_plan, render_rename, replace_literal, replace_plan,
-    undo_renames, AppliedEdit, BatchOutcome, CsvDocument, CsvField, CsvFieldChange, CsvImportPlan,
-    CsvRow, CsvTrackChange, FieldEdit, NumberingEdit, NumberingGroup, NumberingMember,
-    NumberingPlan, RenameDone, RenameItem, RenameOutcome, RenamePlan, ReplaceChange, ReplaceField,
-    ReplacePlan, CSV_FIELDS, DEFAULT_RENAME_TEMPLATE, REPLACE_FIELDS,
+    numbering_plan, parse_csv, redo_renames, rename_plan, render_rename, replace_literal,
+    replace_plan, undo_renames, AppliedEdit, BatchOutcome, CsvDocument, CsvField, CsvFieldChange,
+    CsvImportPlan, CsvRow, CsvTrackChange, FieldEdit, NumberingEdit, NumberingGroup,
+    NumberingMember, NumberingPlan, RenameDone, RenameItem, RenameOutcome, RenamePlan,
+    ReplaceChange, ReplaceField, ReplacePlan, CSV_FIELDS, DEFAULT_RENAME_TEMPLATE, REPLACE_FIELDS,
 };
 pub use track::{format_duration, format_size, FileInfo, Track, TrackId};
 pub use write::{

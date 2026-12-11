@@ -553,6 +553,7 @@ impl ToolsPanel {
                             path: item.path.clone(),
                             field: item.field,
                             previous: item.previous.clone(),
+                            next: item.next.clone(),
                         });
                     }
                 }
@@ -575,7 +576,7 @@ impl ToolsPanel {
                     if !undo_items.is_empty() {
                         model.record_write_with_detail(
                             WriteUndo { items: undo_items },
-                            Some(status.clone()),
+                            Some(crate::model::Message::raw(status.clone())),
                         );
                     }
                     model.finish_write(Some(status.clone()));
@@ -716,7 +717,6 @@ impl ToolsPanel {
         }
 
         v_flex()
-            .h_full()
             .gap(theme::SECTION_GAP)
             .child(note(
                 metamus_i18n::fill(
@@ -739,8 +739,8 @@ impl ToolsPanel {
             )
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_h_0()
+                    .min_h(px(80.))
+                    .max_h(px(240.))
                     .gap_2()
                     .p_3()
                     .rounded(px(8.))
@@ -1179,7 +1179,7 @@ impl Render for ToolsPanel {
                 v_flex()
                     .w_full()
                     .max_w(px(720.))
-                    .h(px(height))
+                    .max_h(px(height))
                     .min_h_0()
                     .bg(theme.popover)
                     .text_color(theme.foreground)
@@ -1257,7 +1257,7 @@ fn labeled_input(label: &'static str, state: &Entity<InputState>, theme: &Theme)
     h_flex()
         .gap_2()
         .items_center()
-        .child(field_label(label, theme))
+        .child(field_label(t(label), theme))
         .child(
             div()
                 .flex_1()

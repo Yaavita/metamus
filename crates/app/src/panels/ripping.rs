@@ -7,8 +7,8 @@
 //! трогаются.
 //!
 //! Файлы кодируются параллельно: число потоков задаётся в настройках (1..=8),
-//! каждый поток берёт свою пачку, «Остановить» запрещает брать новые файлы, а
-//! текущие доезжают. Проверка результата включается там же.
+//! каждый поток берёт свою пачку, «Остановить» запрещает брать новые файлы и
+//! прерывает текущий. Проверка результата включается там же.
 //!
 //! AAC кодирует Apple AudioToolbox (`aac_at`, True VBR), а не собственный AAC ffmpeg. Перед публикацией готовый файл
 //! целиком декодируется и сверяется по длительности с исходником — если в
@@ -270,6 +270,8 @@ enum Ffmpeg {
 enum Outcome {
     Converted,
     Skipped,
+    /// Остановили во время текущего файла: ffmpeg убит, временный файл убран.
+    Stopped,
     Failed(String),
 }
 
@@ -378,8 +380,8 @@ fn split_sources(sources: Vec<PathBuf>, threads: usize) -> Vec<Vec<PathBuf>> {
     buckets
 }
 
-/// Работа одного потока: конвертирует свою пачку. Перед каждым следующим
-/// файлом проверяет «Остановить» — текущий файл всегда доезжает.
+/// Работа одного потока: конвертирует свою пачку. «Остановить» проверяется
+/// перед файлом и во время него: текущий ffmpeg убивается, а не доезжает.
 fn convert_worker(
     ffmpeg: &Path,
     sources: &[PathBuf],
@@ -393,9 +395,13 @@ fn convert_worker(
             lock_stats(stats).stopped = true;
             return;
         }
-        let outcome = convert_one(ffmpeg, source, options, custom_folder);
+        let outcome = convert_one_with_stop(ffmpeg, source, options, custom_folder, Some(stop));
         let mut stats = lock_stats(stats);
         match outcome {
+            Outcome::Stopped => {
+                stats.stopped = true;
+                return;
+            }
             Outcome::Converted => stats.converted += 1,
             Outcome::Skipped => stats.skipped += 1,
             Outcome::Failed(error) => {
@@ -531,7 +537,7 @@ impl RippingPanel {
             verify: settings::verify_after_conversion(),
         };
         let custom_folder = self.custom_folder.clone();
-        let stop = self.begin_run(t("ui.ripping.converting"), total, cx);
+        let stop = self.begin_run("ui.ripping.converting", total, cx);
 
         cx.spawn_in(window, async move |this, cx| {
             let stats = Arc::new(Mutex::new(RunStats::default()));
@@ -623,7 +629,7 @@ impl RippingPanel {
             sample_rate: SampleRate::Source,
             verify: settings::verify_after_conversion(),
         };
-        let stop = self.begin_run(t("ui.ripping.preparing-for-music"), total, cx);
+        let stop = self.begin_run("ui.ripping.preparing-for-music", total, cx);
 
         cx.spawn_in(window, async move |this, cx| {
             if let Err(error) = cx
@@ -676,10 +682,9 @@ impl RippingPanel {
                     this.progress = Some((index + 1, total));
                     this.model.update(cx, |model, cx| {
                         model.set_process(Some(crate::model::ProcessStatus {
-                            label: this
-                                .run_note
-                                .unwrap_or(t("ui.ripping.converting"))
-                                .to_string(),
+                            label: crate::model::Message::key(
+                                this.run_note.unwrap_or("ui.ripping.converting"),
+                            ),
                             current: index + 1,
                             total,
                         }));
@@ -693,9 +698,18 @@ impl RippingPanel {
                 let target =
                     Destination::Custom.target_path(&source, TargetFormat::Aac, Some(&file_dir));
                 let ffmpeg = ffmpeg.clone();
+                let stop_convert = stop.clone();
                 let outcome = cx
                     .background_executor()
-                    .spawn(async move { convert_one(&ffmpeg, &source, options, Some(&file_dir)) })
+                    .spawn(async move {
+                        convert_one_with_stop(
+                            &ffmpeg,
+                            &source,
+                            options,
+                            Some(&file_dir),
+                            Some(&stop_convert),
+                        )
+                    })
                     .await;
 
                 match outcome {
@@ -703,6 +717,10 @@ impl RippingPanel {
                         if let Some(target) = target {
                             converted_paths.push(target);
                         }
+                    }
+                    Outcome::Stopped => {
+                        stopped = true;
+                        break;
                     }
                     Outcome::Skipped => skipped += 1,
                     Outcome::Failed(error) => {
@@ -762,7 +780,7 @@ impl RippingPanel {
 
             let import_total = converted_paths.len();
             this.update_in(cx, |this, _, cx| {
-                this.run_note = Some(t("ui.ripping.importing-into-music"));
+                this.run_note = Some("ui.ripping.importing-into-music");
                 this.progress = Some((1, import_total));
                 cx.notify();
             })
@@ -928,7 +946,7 @@ impl RippingPanel {
         self.progress = Some((0, total));
         self.model.update(cx, |model, cx| {
             model.set_process(Some(crate::model::ProcessStatus {
-                label: note.to_string(),
+                label: crate::model::Message::key(note),
                 current: 0,
                 total,
             }));
@@ -946,10 +964,7 @@ impl RippingPanel {
     /// панель, и в строку состояния.
     fn set_progress(&mut self, current: usize, total: usize, cx: &mut Context<Self>) {
         self.progress = Some((current, total));
-        let label = self
-            .run_note
-            .unwrap_or(t("ui.ripping.converting"))
-            .to_string();
+        let label = crate::model::Message::key(self.run_note.unwrap_or("ui.ripping.converting"));
         self.model.update(cx, |model, cx| {
             model.set_process(Some(crate::model::ProcessStatus {
                 label,
@@ -1051,7 +1066,7 @@ impl Render for RippingPanel {
         let flac_compression = self.flac_compression;
         let sample_rate = self.sample_rate;
         let keep_metadata = self.keep_metadata;
-        let run_note = self.run_note.unwrap_or(t("ui.ripping.converting"));
+        let run_note = t(self.run_note.unwrap_or("ui.ripping.converting"));
         let verify = settings::verify_after_conversion();
         let last_status = self.last_status.clone();
         let last_error = self.last_error.clone();
@@ -1125,16 +1140,16 @@ impl Render for RippingPanel {
                         cx,
                     ));
                 }
-                quality_section = quality_section
-                    .child(option_row(t("ui.ripping.quality"), row, &theme))
-                    .child(
-                        div()
-                            .w_full()
-                            .whitespace_normal()
-                            .text_size(px(10.5))
-                            .text_color(theme.muted_foreground)
-                            .child(aac_quality_note(aac_quality, verify)),
-                    );
+                // Заголовок секции уже говорит «Качество»: второй такой
+                // подписи не нужно, а True VBR назван в примечании.
+                quality_section = quality_section.child(row).child(
+                    div()
+                        .w_full()
+                        .whitespace_normal()
+                        .text_size(px(10.5))
+                        .text_color(theme.muted_foreground)
+                        .child(aac_quality_note(aac_quality, verify)),
+                );
             }
             TargetFormat::Mp3 => {
                 let mut row = h_flex().w_full().gap_1().flex_wrap();
@@ -1794,13 +1809,22 @@ fn resolved_destination(config: &RippingConfig) -> Destination {
 
 /// Системный диалог выбора папки через `osascript`.
 fn choose_folder() -> Result<Option<PathBuf>, String> {
-    choose_folder_with_prompt("ui.ripping.choose-a-folder-for-conversion")
+    choose_folder_with_prompt(t("ui.ripping.choose-a-folder-for-conversion"))
+}
+
+/// Строка для AppleScript: обратный слэш и кавычки экранируются, иначе
+/// перевод с `"` ломает скрипт.
+fn applescript_string(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// Системный выбор папки с произвольной подсказкой: тем же диалогом
 /// пользуется «Открыть папку…» из таблицы.
 pub(crate) fn choose_folder_with_prompt(prompt: &str) -> Result<Option<PathBuf>, String> {
-    let script = format!("POSIX path of (choose folder with prompt \"{prompt}\")");
+    let script = format!(
+        "POSIX path of (choose folder with prompt \"{}\")",
+        applescript_string(prompt)
+    );
     let output = Command::new("osascript")
         .arg("-e")
         .arg(script)
@@ -1930,12 +1954,17 @@ fn find_ffmpeg() -> Option<PathBuf> {
 
 /// Конвертировать один файл: временный файл рядом с целью, затем публикация
 /// без перезаписи.
-fn convert_one(
+/// То же, но с проверкой «Остановить»: флаг прерывает и текущий файл.
+fn convert_one_with_stop(
     ffmpeg: &Path,
     source: &Path,
     options: ConversionOptions,
     custom_folder: Option<&Path>,
+    stop: Option<&AtomicBool>,
 ) -> Outcome {
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Outcome::Stopped;
+    }
     let Some(directory) = options.destination.directory(source, custom_folder) else {
         return Outcome::Failed(t("ui.ripping.no-folder-selected").to_string());
     };
@@ -1970,7 +1999,12 @@ fn convert_one(
         if attempt > 0 {
             let _ = fs::remove_file(&temp);
         }
-        match run_ffmpeg(ffmpeg, source, &temp, options, attempt == 0) {
+        let outcome = run_ffmpeg(ffmpeg, source, &temp, options, attempt == 0, stop);
+        // Остановили — второй попытки с обложкой без обложки уже не нужно.
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            break;
+        }
+        match outcome {
             Ok(output) if output.status.success() && temp.exists() => {
                 converted = true;
                 break;
@@ -1995,13 +2029,24 @@ fn convert_one(
         }
     }
 
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        let _ = fs::remove_file(&temp);
+        return Outcome::Stopped;
+    }
+
     if !converted {
         let _ = fs::remove_file(&temp);
         return Outcome::Failed(last_error);
     }
 
     if options.verify {
-        if let Err(error) = verify_output(ffmpeg, source, &temp) {
+        let verified = verify_output(ffmpeg, source, &temp, stop);
+        // Остановка во время проверки важнее её результата: не публикуем файл.
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            let _ = fs::remove_file(&temp);
+            return Outcome::Stopped;
+        }
+        if let Err(error) = verified {
             let _ = fs::remove_file(&temp);
             return Outcome::Failed(metamus_i18n::fill(
                 t("ui.ripping.verification-failed-error"),
@@ -2035,19 +2080,24 @@ fn encoder_tag(aac_quality: u8) -> String {
 /// Проверить готовый файл до публикации: он целиком декодируется без ошибок и
 /// совпадает по длительности с исходником. Так битый или обрезанный файл не
 /// попадёт в библиотеку.
-fn verify_output(ffmpeg: &Path, source: &Path, output: &Path) -> Result<(), String> {
-    let decoded = Command::new(ffmpeg)
+fn verify_output(
+    ffmpeg: &Path,
+    source: &Path,
+    output: &Path,
+    stop: Option<&AtomicBool>,
+) -> Result<(), String> {
+    let mut command = Command::new(ffmpeg);
+    command
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(output)
         .args(["-f", "null", "-"])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            metamus_i18n::fill(
-                t("ui.ripping.could-not-start-verification-error"),
-                &[("error", &(error))],
-            )
-        })?;
+        .stdin(Stdio::null());
+    let decoded = run_interruptible(&mut command, stop).map_err(|error| {
+        metamus_i18n::fill(
+            t("ui.ripping.could-not-start-verification-error"),
+            &[("error", &(error))],
+        )
+    })?;
     if !decoded.status.success() || !decoded.stderr.is_empty() {
         return Err(metamus_i18n::fill(
             t("ui.ripping.does-not-decode"),
@@ -2055,14 +2105,20 @@ fn verify_output(ffmpeg: &Path, source: &Path, output: &Path) -> Result<(), Stri
         ));
     }
 
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Ok(());
+    }
     // ffprobe рядом с ffmpeg есть не всегда: без него сверяем только декод.
     let Some(ffprobe) = ffprobe_beside(ffmpeg) else {
         return Ok(());
     };
-    let (Some(expected), Some(actual)) = (
-        probe_duration(&ffprobe, source),
-        probe_duration(&ffprobe, output),
-    ) else {
+    let Some(expected) = probe_duration(&ffprobe, source) else {
+        return Ok(());
+    };
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Ok(());
+    }
+    let Some(actual) = probe_duration(&ffprobe, output) else {
         return Ok(());
     };
     if (expected - actual).abs() > DURATION_TOLERANCE {
@@ -2128,6 +2184,7 @@ fn run_ffmpeg(
     temp: &Path,
     options: ConversionOptions,
     with_cover: bool,
+    stop: Option<&AtomicBool>,
 ) -> io::Result<Output> {
     let mut command = Command::new(ffmpeg);
     command
@@ -2160,7 +2217,49 @@ fn run_ffmpeg(
         }
     }
     command.arg(temp);
-    command.output()
+    run_interruptible(&mut command, stop)
+}
+
+/// Запустить процесс и дождаться конца, но с отзывчивой остановкой: раз в
+/// 50 мс проверяем флаг и убиваем процесс. stderr читается отдельным потоком,
+/// иначе его буфер может переполниться и процесс зависнет.
+fn run_interruptible(command: &mut Command, stop: Option<&AtomicBool>) -> io::Result<Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let stderr_reader = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut buffer = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stderr, &mut buffer);
+            buffer
+        })
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            let _ = child.kill();
+            break child.wait()?;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let stderr = stderr_reader
+        .map(|reader| reader.join().unwrap_or_default())
+        .unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout: Vec::new(),
+        stderr,
+    })
 }
 
 fn temp_path(target: &Path) -> PathBuf {
@@ -2555,6 +2654,43 @@ mod tests {
     }
 
     #[test]
+    fn applescript_prompt_escapes_quotes_and_backslashes() {
+        assert_eq!(applescript_string("Папка"), "Папка");
+        assert_eq!(applescript_string("a\"b"), "a\\\"b");
+        assert_eq!(applescript_string("a\\b"), "a\\\\b");
+    }
+
+    #[test]
+    fn convert_one_with_stop_returns_stopped_before_spawning() {
+        let stop = AtomicBool::new(true);
+        let outcome = convert_one_with_stop(
+            Path::new("/nonexistent/ffmpeg"),
+            Path::new("/tmp/song.flac"),
+            options(TargetFormat::Aac),
+            None,
+            Some(&stop),
+        );
+        assert!(matches!(outcome, Outcome::Stopped));
+    }
+
+    #[test]
+    fn interruptible_run_kills_the_child_on_stop() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let started = std::time::Instant::now();
+        let mut command = Command::new("/bin/sleep");
+        command.arg("5");
+        let output = run_interruptible(&mut command, Some(&stop)).expect("shell started");
+        assert!(!output.status.success());
+        // Не ждём все пять секунд: процесс убит по флагу.
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
     fn convert_one_skips_when_target_already_exists() {
         let directory =
             std::env::temp_dir().join(format!("metamus-rip-existing-{}", std::process::id()));
@@ -2567,10 +2703,11 @@ mod tests {
         fs::write(&target, b"old").unwrap();
 
         // ffmpeg даже не запускается: файл с таким именем уже есть.
-        let outcome = convert_one(
+        let outcome = convert_one_with_stop(
             Path::new("/nonexistent/ffmpeg"),
             &source,
             options(TargetFormat::Aac),
+            None,
             None,
         );
         assert!(matches!(outcome, Outcome::Skipped));

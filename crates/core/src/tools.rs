@@ -853,6 +853,8 @@ pub struct AppliedEdit {
     pub path: PathBuf,
     pub field: TagField,
     pub previous: Option<String>,
+    /// Что записали; `None` — поле удалили.
+    pub next: Option<String>,
 }
 
 /// Результат пачки. `rolled_back` — все уже записанные поля возвращены,
@@ -877,6 +879,7 @@ pub fn apply_field_edits(edits: &[FieldEdit]) -> BatchOutcome {
                 path: edit.path.clone(),
                 field: edit.field,
                 previous,
+                next: edit.value.clone(),
             }),
             Err(error) => {
                 errors.push(format!(
@@ -1729,6 +1732,31 @@ pub fn apply_renames(plan: &RenamePlan) -> RenameOutcome {
         errors,
         rolled_back: false,
     }
+}
+
+/// Повторить переименования после отмены: снова from → to, созданные
+/// подпапки восстанавливаются.
+pub fn redo_renames(done: &[RenameDone]) -> (Vec<RenameDone>, Vec<String>) {
+    let mut redone = Vec::new();
+    let mut errors = Vec::new();
+    for item in done {
+        let prepared = item.created_dirs.iter().try_for_each(fs::create_dir_all);
+        if let Err(error) = prepared {
+            errors.push(metamus_i18n::fill(
+                t("core.tools.could-not-redo-error"),
+                &[("0", &(item.to.display())), ("error", &(error))],
+            ));
+            continue;
+        }
+        match fs::rename(&item.from, &item.to) {
+            Ok(()) => redone.push(item.clone()),
+            Err(error) => errors.push(metamus_i18n::fill(
+                t("core.tools.could-not-redo-error"),
+                &[("0", &(item.to.display())), ("error", &(error))],
+            )),
+        }
+    }
+    (redone, errors)
 }
 
 /// Обратный ход переименования: вернуть файлы на прежние имена и убрать

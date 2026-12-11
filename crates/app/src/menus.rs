@@ -50,9 +50,28 @@ pub fn history_menu(history: &[HistoryEntry]) -> Vec<HistoryMenuEntry> {
         .collect()
 }
 
-/// Полная строка меню. `history` — снимок модели на момент вызова.
-pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
-    let mut history_items = Vec::new();
+/// Полная строка меню. `history` и `redo` — снимок модели на момент вызова.
+pub fn build(history: &[HistoryEntry], redo: &[HistoryEntry]) -> Vec<Menu> {
+    let undo_title = match history.last() {
+        Some(entry) => metamus_i18n::fill(t("ui.menus.undo-named"), &[("0", &(entry.label()))]),
+        None => t("ui.menus.undo").to_string(),
+    };
+    let redo_title = match redo.last() {
+        Some(entry) => metamus_i18n::fill(t("ui.menus.redo-named"), &[("0", &(entry.label()))]),
+        None => t("ui.menus.redo").to_string(),
+    };
+
+    let mut edit_items = vec![
+        MenuItem::action(undo_title, actions::UndoLast),
+        MenuItem::action(redo_title, actions::RedoLast),
+        MenuItem::separator(),
+        MenuItem::action(t("ui.menus.cut"), gpui_component::input::Cut),
+        MenuItem::action(t("ui.menus.copy"), gpui_component::input::Copy),
+        MenuItem::action(t("ui.menus.paste"), gpui_component::input::Paste),
+        MenuItem::action(t("ui.menus.select-all"), gpui_component::input::SelectAll),
+        MenuItem::separator(),
+        MenuItem::action(t("ui.menus.find-and-replace"), actions::FindReplace),
+    ];
     if !history.is_empty() {
         let entries = history_menu(history)
             .into_iter()
@@ -60,59 +79,82 @@ pub fn build(history: &[HistoryEntry]) -> Vec<Menu> {
                 MenuItem::action(entry.title, actions::UndoHistoryAt { index: entry.index })
             })
             .collect();
-        history_items.push(MenuItem::submenu(Menu {
+        edit_items.push(MenuItem::separator());
+        edit_items.push(MenuItem::submenu(Menu {
             name: t("ui.menus.recent-actions").into(),
             items: entries,
         }));
-        history_items.push(MenuItem::separator());
     }
-    history_items.push(MenuItem::action(
-        t("ui.menus.undo-last-action"),
-        actions::UndoLast,
-    ));
 
     vec![
         Menu {
             name: "Metamus".into(),
             items: vec![
+                MenuItem::action(t("ui.menus.about"), actions::AboutMetamus),
+                MenuItem::separator(),
                 MenuItem::action(t("ui.menus.settings"), actions::OpenSettings),
-                MenuItem::action(t("ui.menus.close-window"), actions::CloseWindow),
+                MenuItem::separator(),
+                MenuItem::os_submenu(t("ui.menus.services"), gpui::SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action(t("ui.menus.hide"), actions::HideApp),
+                MenuItem::action(t("ui.menus.hide-others"), actions::HideOthers),
                 MenuItem::separator(),
                 MenuItem::action(t("ui.menus.quit-metamus"), actions::Quit),
             ],
         },
         Menu {
             name: t("common.file").into(),
-            items: vec![MenuItem::action(
-                t("common.open-folder"),
-                actions::OpenFolder,
-            )],
-        },
-        Menu {
-            name: t("ui.menus.panels").into(),
             items: vec![
-                MenuItem::action(t("common.tags"), actions::ShowMeta),
-                MenuItem::action(t("common.lyrics"), actions::ShowLyrics),
-                MenuItem::action(t("common.spectrum"), actions::ShowSpectrum),
-                MenuItem::action(t("common.ripping"), actions::ShowRipping),
+                MenuItem::action(t("common.open-folder"), actions::OpenFolder),
                 MenuItem::separator(),
-                MenuItem::action(t("ui.menus.close-panel"), actions::ClosePanel),
+                MenuItem::action(t("ui.menus.import-csv"), actions::ImportCsv),
+                MenuItem::action(t("ui.menus.export-csv"), actions::ExportCsv),
+                MenuItem::separator(),
+                MenuItem::action(t("ui.menus.close-window"), actions::CloseWindow),
             ],
         },
         Menu {
-            name: t("ui.menus.action-history").into(),
-            items: history_items,
+            name: t("ui.menus.edit").into(),
+            items: edit_items,
+        },
+        Menu {
+            name: t("ui.menus.view").into(),
+            items: vec![
+                MenuItem::submenu(Menu {
+                    name: t("ui.menus.panels").into(),
+                    items: vec![
+                        MenuItem::action(t("common.tags"), actions::ShowMeta),
+                        MenuItem::action(t("common.lyrics"), actions::ShowLyrics),
+                        MenuItem::action(t("common.spectrum"), actions::ShowSpectrum),
+                        MenuItem::action(t("common.ripping"), actions::ShowRipping),
+                        MenuItem::separator(),
+                        MenuItem::action(t("ui.menus.close-panel"), actions::ClosePanel),
+                    ],
+                }),
+                MenuItem::separator(),
+                MenuItem::action(t("ui.menus.fullscreen"), actions::ToggleFullscreen),
+            ],
         },
         Menu {
             name: t("ui.menus.tools").into(),
             items: vec![
-                MenuItem::action(t("ui.menus.find-and-replace"), actions::FindReplace),
                 MenuItem::action(t("ui.menus.rename-from-template"), actions::RenameFiles),
                 MenuItem::action(t("ui.menus.auto-numbering"), actions::NumberTracks),
-                MenuItem::separator(),
-                MenuItem::action(t("ui.menus.export-csv"), actions::ExportCsv),
-                MenuItem::action(t("ui.menus.import-csv"), actions::ImportCsv),
             ],
+        },
+        Menu {
+            name: t("ui.menus.window").into(),
+            items: vec![
+                MenuItem::action(t("ui.menus.minimize"), actions::MinimizeWindow),
+                MenuItem::action(t("ui.menus.zoom"), actions::ZoomWindow),
+            ],
+        },
+        Menu {
+            name: t("ui.menus.help").into(),
+            items: vec![MenuItem::action(
+                t("ui.menus.metamus-help"),
+                actions::OpenHelp,
+            )],
         },
     ]
 }
@@ -130,62 +172,66 @@ fn clip(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{HistoryAction, UndoItem, WriteUndo};
+    use crate::model::{HistoryAction, HistoryLabel, UndoItem, WriteUndo};
     use metamus_core::{TagField, TrackId};
     use std::path::PathBuf;
 
-    fn entry(label: &str) -> HistoryEntry {
-        HistoryEntry {
-            action: HistoryAction::Write(WriteUndo {
+    fn entry(count: usize) -> HistoryEntry {
+        HistoryEntry::new(
+            HistoryAction::Write(WriteUndo {
                 items: vec![UndoItem {
                     track: TrackId::new(1),
                     path: PathBuf::from("/tmp/a.flac"),
                     field: TagField::Title,
                     previous: None,
+                    next: None,
                 }],
             }),
-            label: label.to_string(),
-            detail: None,
-        }
+            HistoryLabel::Tags {
+                count,
+                fields: vec![TagField::Title],
+                more: false,
+            },
+            None,
+        )
     }
 
     #[test]
     fn history_menu_is_newest_first_and_marks_current() {
-        let history = vec![entry("первое"), entry("второе"), entry("третье")];
+        let history = vec![entry(1), entry(2), entry(3)];
         let menu = history_menu(&history);
         assert_eq!(
             menu.iter().map(|item| item.index).collect::<Vec<_>>(),
             vec![2, 1, 0]
         );
         assert!(menu[0].current);
-        assert_eq!(menu[0].title, "третье — current");
+        assert_eq!(menu[0].title, "Tags · 3 · Title — current");
         assert!(!menu[1].current);
         assert!(menu.iter().all(|item| !item.title.trim().is_empty()));
     }
 
     #[test]
     fn history_menu_is_limited_to_the_model_history() {
-        let history: Vec<HistoryEntry> = (0..25)
-            .map(|index| entry(&format!("действие {index}")))
-            .collect();
+        let history: Vec<HistoryEntry> = (0..25).map(|index| entry(index + 1)).collect();
         let menu = history_menu(&history);
         assert_eq!(menu.len(), HISTORY_MENU_LIMIT);
         assert_eq!(menu[0].index, 24);
         assert_eq!(menu.last().unwrap().index, 5);
     }
 
+    fn edit_menu(menus: &[Menu]) -> &Menu {
+        menus.iter().find(|menu| menu.name == "Edit").unwrap()
+    }
+
     #[test]
     fn empty_history_has_no_submenu() {
-        let menus = build(&[]);
-        let history = menus
-            .iter()
-            .find(|menu| menu.name == "Action History")
-            .unwrap();
-        assert!(history
+        let menus = build(&[], &[]);
+        let edit = edit_menu(&menus);
+        assert!(edit
             .items
             .iter()
             .any(|item| matches!(item, MenuItem::Action { .. })));
-        assert!(!history
+        assert!(!edit
             .items
             .iter()
             .any(|item| matches!(item, MenuItem::Submenu(_))));
@@ -193,20 +239,31 @@ mod tests {
 
     #[test]
     fn filled_history_has_submenu() {
-        let menus = build(&[entry("одно")]);
-        let history = menus
-            .iter()
-            .find(|menu| menu.name == "Action History")
-            .unwrap();
-        assert!(history
+        let menus = build(&[entry(1)], &[]);
+        assert!(edit_menu(&menus)
             .items
             .iter()
             .any(|item| matches!(item, MenuItem::Submenu(_))));
     }
 
     #[test]
+    fn edit_menu_leads_with_undo_and_redo() {
+        let menus = build(&[entry(1)], &[entry(2)]);
+        let names: Vec<&str> = edit_menu(&menus)
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { name, .. } => Some(name.as_ref()),
+                _ => None,
+            })
+            .take(2)
+            .collect();
+        assert_eq!(names, ["Undo: Tags · 1 · Title", "Redo: Tags · 2 · Title"]);
+    }
+
+    #[test]
     fn menu_names_are_not_empty() {
-        let menus = build(&[entry("одно")]);
+        let menus = build(&[entry(1)], &[]);
         for menu in menus {
             assert!(!menu.name.is_empty());
             assert!(!menu.items.is_empty());

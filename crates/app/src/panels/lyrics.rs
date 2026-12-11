@@ -889,7 +889,8 @@ impl LyricsPanel {
     /// Применить результат записи: перечитать треки, записать историю
     /// «было/стало» и снять флаг записи. Возвращает число ошибок и итог.
     fn apply_write(&mut self, outcome: TagOutcome, cx: &mut Context<Self>) -> (usize, String) {
-        let detail = outcome.report.status();
+        let message = outcome.report.message();
+        let detail = message.render();
         let failed = outcome.report.failed();
         self.model.update(cx, |model, cx| {
             for track in outcome.tracks {
@@ -900,7 +901,7 @@ impl LyricsPanel {
                     WriteUndo {
                         items: outcome.items,
                     },
-                    Some(detail.clone()),
+                    Some(message.clone()),
                 );
             }
             model.finish_write(Some(detail.clone()));
@@ -1938,7 +1939,7 @@ fn auto_write_hit(found: &FoundLyrics) -> Option<&LyricsHit> {
 /// Статус поиска в общей строке состояния: «ищу текст 3 из 12…».
 fn search_progress(current: usize, total: usize) -> ProcessStatus {
     ProcessStatus {
-        label: t(SEARCH_PROCESS_KEY).to_string(),
+        label: crate::model::Message::key(SEARCH_PROCESS_KEY),
         current,
         total,
     }
@@ -2129,7 +2130,7 @@ mod tests {
     #[test]
     fn search_progress_text_has_counter_or_not() {
         let batch = search_progress(3, 12);
-        assert_eq!(batch.label, "searching lyrics");
+        assert_eq!(batch.label.render(), "searching lyrics");
         assert_eq!((batch.current, batch.total), (3, 12));
         assert_eq!(batch.status_text(), "searching lyrics 3 of 12…");
 

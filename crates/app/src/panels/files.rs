@@ -16,7 +16,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme, Theme, WindowExt};
 use metamus_core::{TagField, Track, TrackId};
 
 use crate::model::{Library, SortKey, WriteUndo};
-use crate::panels::{close_button, format_badge, secondary_button, ToolsPanel};
+use crate::panels::{close_button, format_badge, primary_button, ToolsPanel};
 use crate::selection::ClickKind;
 use crate::tag_write::{self, TagOutcome};
 use crate::theme;
@@ -318,6 +318,25 @@ struct ColumnDrag {
     start_width: f32,
 }
 
+/// Диапазон строк для окна прокрутки: видимое плюс запас сверху и снизу.
+/// Чистая функция, чтобы проверить края без UI.
+fn row_range(
+    count: usize,
+    row_height: f32,
+    offset: f32,
+    viewport: f32,
+    overscan: usize,
+) -> std::ops::Range<usize> {
+    if count == 0 || row_height <= 0. {
+        return 0..0;
+    }
+    let first = (offset.max(0.) / row_height).floor() as usize;
+    let first = first.saturating_sub(overscan).min(count);
+    let visible = (viewport.max(0.) / row_height).ceil() as usize;
+    let last = (first + visible + overscan * 2).min(count);
+    first..last
+}
+
 /// Таблица файлов — главная панель окна.
 pub struct FilesPanel {
     model: Entity<Library>,
@@ -416,9 +435,9 @@ impl FilesPanel {
             let result = cx
                 .background_executor()
                 .spawn(async {
-                    crate::panels::ripping::choose_folder_with_prompt(
+                    crate::panels::ripping::choose_folder_with_prompt(t(
                         "ui.files.choose-a-music-folder",
-                    )
+                    ))
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {
@@ -595,7 +614,8 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let detail = outcome.report.status();
+        let message = outcome.report.message();
+        let detail = message.render();
         let failed = outcome.report.failed();
         self.model.update(cx, |model, cx| {
             for track in outcome.tracks {
@@ -606,7 +626,7 @@ impl FilesPanel {
                     WriteUndo {
                         items: outcome.items,
                     },
-                    Some(detail.clone()),
+                    Some(message.clone()),
                 );
             }
             model.finish_write(Some(detail.clone()));
@@ -1467,7 +1487,7 @@ impl FilesPanel {
             )
         };
         let choose = (!loading).then(|| {
-            secondary_button(
+            primary_button(
                 "empty-open-folder",
                 if self.choosing_folder {
                     t("common.choosing-a-folder")
@@ -1535,7 +1555,7 @@ impl Render for FilesPanel {
         }
 
         let widths = self.layout_widths();
-        let (header, rows, empty) = {
+        let (header, rows, top_spacer, bottom_spacer, empty) = {
             let library = self.model.read(cx);
             let header = h_flex()
                 .flex_none()
@@ -1583,10 +1603,28 @@ impl Render for FilesPanel {
                                 .child(div().flex_1()),
                         ),
                 );
+            // Окно прокрутки: элементы создаются только для видимых строк,
+            // иначе тысяча треков строится заново на каждый рендер.
+            let row_height = f32::from(theme::TABLE_ROW_HEIGHT);
+            let viewport = {
+                let height = f32::from(self.scroll.bounds().size.height);
+                // Первый кадр до раскладки: места под строки ещё нет, берём
+                // разумный запас — после раскладки окно уточнит диапазон.
+                if height > 0. {
+                    height
+                } else {
+                    800.
+                }
+            };
+            let offset = -f32::from(self.scroll.offset().y);
+            let count = library.tracks().len();
+            let range = row_range(count, row_height, offset, viewport, 6);
             let rows: Vec<AnyElement> = library
                 .tracks()
                 .iter()
                 .enumerate()
+                .skip(range.start)
+                .take(range.len())
                 .map(|(index, track)| {
                     self.row(
                         index,
@@ -1598,8 +1636,10 @@ impl Render for FilesPanel {
                     )
                 })
                 .collect();
+            let top_spacer = range.start as f32 * row_height;
+            let bottom_spacer = (count - range.end) as f32 * row_height;
             let empty = library.tracks().is_empty();
-            (header, rows, empty)
+            (header, rows, top_spacer, bottom_spacer, empty)
         };
         let empty = if empty {
             let loading = self.model.read(cx).is_loading();
@@ -1717,7 +1757,18 @@ impl Render for FilesPanel {
                                     cx.notify();
                                 }),
                             )
-                            .child(v_flex().w_full().min_w_0().children(rows)),
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .when(top_spacer > 0., |list| {
+                                        list.child(div().flex_none().h(px(top_spacer)))
+                                    })
+                                    .children(rows)
+                                    .when(bottom_spacer > 0., |list| {
+                                        list.child(div().flex_none().h(px(bottom_spacer)))
+                                    }),
+                            ),
                     )
                     // Полосы прокрутки поверх правого и нижнего края таблицы.
                     .child(
@@ -1750,5 +1801,25 @@ impl Render for FilesPanel {
                     }),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::row_range;
+
+    #[test]
+    fn row_range_covers_only_the_visible_window() {
+        // 1000 строк по 24 px, окно 480 px, запас 6 сверху и снизу.
+        assert_eq!(row_range(1000, 24., 0., 480., 6), 0..32);
+        // Середина: первая видимая строка 100, начало окна 94.
+        assert_eq!(row_range(1000, 24., 2400., 480., 6), 94..126);
+        // Конец списка не выходит за количество строк.
+        let end = row_range(1000, 24., 24000., 480., 6);
+        assert_eq!(end.end, 1000);
+        assert!(end.start < 1000);
+        // Пустой список и нулевая высота строки.
+        assert_eq!(row_range(0, 24., 0., 480., 6), 0..0);
+        assert_eq!(row_range(10, 0., 0., 480., 6), 0..0);
     }
 }

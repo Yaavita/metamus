@@ -5,11 +5,13 @@
 
 use metamus_i18n::t;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use gpui::Context;
 
 use metamus_core::{
-    scan_paths, Cover, RenameDone, ScanError, ScanResult, TagField, Track, TrackId,
+    scan_paths_with_progress, Cover, RenameDone, ScanError, ScanResult, TagField, Track, TrackId,
 };
 
 use crate::selection::{ClickKind, Selection};
@@ -50,13 +52,16 @@ impl SortKey {
     }
 }
 
-/// Одна запись в файл, которую можно отменить: поле, путь и прежнее значение.
+/// Одна запись в файл, которую можно отменить и повторить: поле, путь,
+/// прежнее и новое значение.
 #[derive(Debug, Clone)]
 pub struct UndoItem {
     pub track: TrackId,
     pub path: PathBuf,
     pub field: TagField,
     pub previous: Option<String>,
+    /// Что записали; `None` — поле удалили.
+    pub next: Option<String>,
 }
 
 /// Последняя операция записи. Пиксель может задеть несколько файлов сразу,
@@ -73,13 +78,15 @@ impl WriteUndo {
     }
 }
 
-/// Обложка файла до операции — её можно вернуть.
+/// Обложка файла до и после операции: отмена вернёт прежнюю, повтор — новую.
 #[derive(Debug, Clone)]
 pub struct CoverUndoItem {
     pub track: TrackId,
     pub path: PathBuf,
     /// `None` — до операции обложки не было; отмена её удалит.
     pub previous: Option<Cover>,
+    /// `None` — операция удалила обложку; повтор снова её удалит.
+    pub next: Option<Cover>,
 }
 
 /// Последняя операция с обложками: уменьшение или удаление пачкой.
@@ -103,13 +110,13 @@ pub enum HistoryAction {
 #[derive(Debug, Clone)]
 pub struct HistoryEntry {
     pub action: HistoryAction,
-    pub label: String,
+    label: HistoryLabel,
     /// Подробности пачки: сколько записано/не удалось и какие треки.
-    pub detail: Option<String>,
+    detail: Option<Message>,
 }
 
 impl HistoryEntry {
-    fn new(action: HistoryAction, label: String, detail: Option<String>) -> Self {
+    pub(crate) fn new(action: HistoryAction, label: HistoryLabel, detail: Option<Message>) -> Self {
         Self {
             action,
             label,
@@ -117,12 +124,115 @@ impl HistoryEntry {
         }
     }
 
-    pub fn label(&self) -> &str {
-        &self.label
+    /// Подпись собирается при показе: после смены языка старые записи
+    /// перерисовываются вместе с остальным интерфейсом.
+    pub fn label(&self) -> String {
+        self.label.render()
     }
 
-    pub fn detail(&self) -> Option<&str> {
-        self.detail.as_deref()
+    pub fn detail(&self) -> Option<String> {
+        self.detail.as_ref().map(Message::render)
+    }
+}
+
+/// Подпись действия в истории: данные, а не готовый текст.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryLabel {
+    Tags {
+        count: usize,
+        fields: Vec<TagField>,
+        more: bool,
+    },
+    Cover {
+        count: usize,
+    },
+    Rename {
+        count: usize,
+    },
+}
+
+impl HistoryLabel {
+    pub fn render(&self) -> String {
+        match self {
+            Self::Tags {
+                count,
+                fields,
+                more,
+            } => {
+                if *count == 0 {
+                    return t("ui.model.tags-0").to_string();
+                }
+                let mut names: Vec<&str> = fields.iter().map(|field| field.label()).collect();
+                names.sort_unstable();
+                if *more {
+                    names.truncate(3);
+                }
+                let key = if *more {
+                    "ui.model.tags-shown"
+                } else {
+                    "ui.model.tags-shown-2"
+                };
+                metamus_i18n::fill(t(key), &[("0", count), ("shown", &(names.join(", ")))])
+            }
+            Self::Cover { count } => metamus_i18n::fill(t("ui.model.cover"), &[("0", count)]),
+            Self::Rename { count } => metamus_i18n::fill(t("ui.model.rename"), &[("0", count)]),
+        }
+    }
+}
+
+/// Текст, который можно перерисовать после смены языка: хранит ключ и
+/// аргументы вместо готовой строки.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Message {
+    #[default]
+    Empty,
+    Key {
+        key: &'static str,
+        args: Vec<(&'static str, String)>,
+    },
+    /// Готовый текст, который переводить нечего: путь, ответ сети.
+    Raw(String),
+    /// Итог пачки: пересобирается из чисел при показе.
+    Batch(crate::tag_write::BatchReport),
+}
+
+impl Message {
+    pub fn key(key: &'static str) -> Self {
+        Self::Key {
+            key,
+            args: Vec::new(),
+        }
+    }
+
+    pub fn raw(text: impl Into<String>) -> Self {
+        Self::Raw(text.into())
+    }
+
+    pub fn render(&self) -> String {
+        match self {
+            Self::Empty => String::new(),
+            Self::Key { key, args } => {
+                let args: Vec<(&str, &dyn std::fmt::Display)> = args
+                    .iter()
+                    .map(|(name, value)| (*name, value as &dyn std::fmt::Display))
+                    .collect();
+                metamus_i18n::fill(t(key), &args)
+            }
+            Self::Raw(text) => text.clone(),
+            Self::Batch(report) => report.status(),
+        }
+    }
+}
+
+impl From<String> for Message {
+    fn from(text: String) -> Self {
+        Self::Raw(text)
+    }
+}
+
+impl From<&str> for Message {
+    fn from(text: &str) -> Self {
+        Self::Raw(text.to_string())
     }
 }
 
@@ -172,7 +282,8 @@ impl UndoReport {
 /// Долгий процесс, который виден в строке состояния независимо от панели.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessStatus {
-    pub label: String,
+    /// Ключ подписи: после смены языка строка перерисуется.
+    pub label: Message,
     pub current: usize,
     pub total: usize,
 }
@@ -182,18 +293,34 @@ impl ProcessStatus {
     /// (`total == 0`, например одиночный поиск) — просто «ищу текст…».
     pub fn status_text(&self) -> String {
         if self.total == 0 {
-            format!("{}…", self.label)
+            format!("{}…", self.label.render())
         } else {
+            let label = self.label.render();
             metamus_i18n::fill(
                 t("ui.model.0-1-of-2"),
                 &[
-                    ("0", &(self.label)),
+                    ("0", &(label)),
                     ("1", &(self.current)),
                     ("2", &(self.total)),
                 ],
             )
         }
     }
+}
+
+/// Что делать с результатом скана: «Открыть папку» заменяет список,
+/// перетаскивание и добавление путей — дополняют.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanMode {
+    Replace,
+    Append,
+}
+
+/// Общий счётчик чтения файлов: фоновые сканы пишут, статус-бар читает.
+#[derive(Default)]
+struct ScanProgress {
+    done: AtomicUsize,
+    total: AtomicUsize,
 }
 
 /// Библиотека треков и текущее выделение.
@@ -203,20 +330,34 @@ pub struct Library {
     sort_key: SortKey,
     ascending: bool,
     loading: bool,
+    /// Сколько сканов идёт сейчас: загрузка держится, пока счётчик больше нуля.
+    active_scans: usize,
+    /// Номера сканов: следующий запуск и следующий к применению.
+    next_scan: u64,
+    next_scan_to_apply: u64,
+    /// Готовые результаты, ждущие своей очереди: применяем в порядке запуска,
+    /// а не завершения, иначе поздний старый скан затрёт новый. Режим решает,
+    /// заменить список или добавить к нему.
+    pending_scans: std::collections::BTreeMap<u64, (ScanMode, ScanResult)>,
+    /// Прогресс всех идущих сканов: сколько файлов прочитано из скольких.
+    scan_progress: Arc<ScanProgress>,
     errors: Vec<ScanError>,
     process: Option<ProcessStatus>,
     /// Идёт фоновая запись тегов/обложек или откат: остальные изменения ждут.
     writing: bool,
     /// Последний статус записи: «сохраняю…», «отменяю…» или итог пачки.
     write_status: Option<String>,
-    /// Последние действия, новые в конце. Хранится не больше [`HISTORY_LIMIT`].
+    /// Последние действия, новые в конце. Хранится не больше
+    /// `history_limit` (настройка «История»).
     history: Vec<HistoryEntry>,
+    /// Отменённые действия: последнее отменённое — в конце, оно повторится
+    /// первым. Новая запись очищает стек.
+    redo: Vec<HistoryEntry>,
+    /// Сколько действий хранить; берётся из настроек.
+    history_limit: usize,
     /// Меняется при любом изменении истории: по нему Shell пересобирает меню.
     history_revision: u64,
 }
-
-/// Сколько действий хранит история.
-pub const HISTORY_LIMIT: usize = 20;
 
 impl Default for Library {
     fn default() -> Self {
@@ -226,11 +367,18 @@ impl Default for Library {
             sort_key: SortKey::File,
             ascending: true,
             loading: false,
+            active_scans: 0,
+            next_scan: 0,
+            next_scan_to_apply: 0,
+            pending_scans: std::collections::BTreeMap::new(),
+            scan_progress: Arc::new(ScanProgress::default()),
             errors: Vec::new(),
             process: None,
             writing: false,
             write_status: None,
             history: Vec::new(),
+            redo: Vec::new(),
+            history_limit: crate::settings::DEFAULT_HISTORY_LIMIT,
             history_revision: 0,
         }
     }
@@ -244,17 +392,53 @@ impl Library {
     /// Прочитать пути в фоне и добавить/заменить список. Используется и
     /// перетаскиванием в окно, и кнопкой «Открыть папку…».
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.start_scan(paths, ScanMode::Replace, cx);
+    }
+
+    /// Добавить пути к текущему списку (drag&drop).
+    pub fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.start_scan(paths, ScanMode::Append, cx);
+    }
+
+    fn start_scan(&mut self, paths: Vec<PathBuf>, mode: ScanMode, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
-        self.set_loading(true);
+        let scan_id = self.begin_scan();
+        let progress = self.scan_progress.clone();
+        let executor = cx.background_executor().clone();
+        // Пока идёт скан, раз в 100 мс перерисовываем строку состояния:
+        // счётчик живёт в атомиках, фоновый поток не трогает сущность.
+        cx.spawn(async move |this, cx| loop {
+            executor.timer(std::time::Duration::from_millis(100)).await;
+            let active = this
+                .update(cx, |model, cx| {
+                    cx.notify();
+                    model.active_scans > 0
+                })
+                .unwrap_or(false);
+            if !active {
+                break;
+            }
+        })
+        .detach();
         cx.notify();
 
         let first_path = paths.first().cloned().unwrap_or_default();
         cx.spawn(async move |this, cx| {
+            let mut seen = (0usize, 0usize);
+            let mut report = move |done: usize, total: usize| {
+                progress
+                    .done
+                    .fetch_add(done.saturating_sub(seen.0), Ordering::Relaxed);
+                progress
+                    .total
+                    .fetch_add(total.saturating_sub(seen.1), Ordering::Relaxed);
+                seen = (done, total);
+            };
             let mut result = cx
                 .background_executor()
-                .spawn(async move { scan_paths(&paths) })
+                .spawn(async move { scan_paths_with_progress(&paths, &mut report) })
                 .await;
             if result.tracks.is_empty() && result.errors.is_empty() {
                 result.errors.push(ScanError {
@@ -263,11 +447,7 @@ impl Library {
                 });
             }
             this.update(cx, |model, cx| {
-                if model.tracks.is_empty() {
-                    model.apply_scan(result);
-                } else {
-                    model.append_scan(result);
-                }
+                model.finish_scan(scan_id, mode, result);
                 cx.notify();
             })
             .ok();
@@ -289,7 +469,7 @@ impl Library {
         if self
             .process
             .as_ref()
-            .is_some_and(|process| process.label == label)
+            .is_some_and(|process| process.label.render() == label)
         {
             self.process = None;
         }
@@ -303,6 +483,14 @@ impl Library {
     /// Последний статус записи — для строки состояния.
     pub fn write_status(&self) -> Option<&str> {
         self.write_status.as_deref()
+    }
+
+    /// Убрать готовый статус после смены языка: он написан на старом.
+    /// Во время записи не трогаем — там ещё живой прогресс.
+    pub fn clear_status(&mut self) {
+        if !self.writing {
+            self.write_status = None;
+        }
     }
 
     /// Начать фоновую запись. Второй клик во время записи возвращает `false`
@@ -338,29 +526,120 @@ impl Library {
         let entries = self.history[index..]
             .iter()
             .rev()
-            .map(|entry| (entry.label.clone(), entry.action.clone()))
+            .map(|entry| (entry.label(), entry.action.clone()))
             .collect();
         self.writing = true;
         self.write_status = Some(t("ui.model.undoing").to_string());
         Ok(UndoPlan { index, entries })
     }
 
-    /// Применить результат фонового отката: теперь историю можно обрезать,
-    /// а треки — обновить. Возвращает отчёт для строки состояния и уведомления.
+    /// Применить результат фонового отката. Историю обрезаем только когда
+    /// откат прошёл целиком: при частичной ошибке запись остаётся, и её можно
+    /// повторить из меню. Возвращает отчёт для строки состояния.
     pub fn finish_undo(
         &mut self,
         index: usize,
         tracks: Vec<Track>,
         report: UndoReport,
+        remaining: Option<(usize, HistoryAction)>,
     ) -> UndoReport {
-        self.history.truncate(index);
-        self.history_revision = self.history_revision.wrapping_add(1);
+        match remaining {
+            // Всё откатилось: записи уходят в стек повтора, от старого к новому
+            // сверху, чтобы первым повторилось самое старое отменённое.
+            None => {
+                let undone: Vec<HistoryEntry> = self.history.drain(index..).collect();
+                for entry in undone.into_iter().rev() {
+                    self.redo.push(entry);
+                }
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
+            // Часть файлов не вернулась: оставляем только недоделанное действие
+            // и всё, что было до него. Уже откаченное сверху не повторяем.
+            Some((position, action)) => {
+                self.redo.clear();
+                let keep = self.history.len().saturating_sub(position + 1);
+                if let Some(entry) = self.history.get_mut(keep) {
+                    entry.action = action;
+                    entry.label = history_label(&entry.action);
+                    // Старый итог пачки относится к полной операции.
+                    entry.detail = None;
+                }
+                self.history.truncate(keep + 1);
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
+        }
         for track in tracks {
             self.replace_track(track);
         }
         self.writing = false;
         self.write_status = Some(report.summary());
         report
+    }
+
+    /// Подготовить повтор последнего отменённого действия.
+    pub fn prepare_redo(&mut self) -> Result<(String, HistoryAction), String> {
+        if self.writing {
+            return Err(t("ui.model.a-write-is-in-progress-wait").to_string());
+        }
+        let Some(entry) = self.redo.last() else {
+            return Err(t("ui.model.nothing-to-redo").to_string());
+        };
+        let plan = (entry.label(), entry.action.clone());
+        self.writing = true;
+        self.write_status = Some(t("ui.model.redoing").to_string());
+        Ok(plan)
+    }
+
+    /// Применить результат повтора: при успехе действие возвращается в историю,
+    /// при частичной ошибке в стеке остаётся только его остаток.
+    pub fn finish_redo(
+        &mut self,
+        remaining: Option<HistoryAction>,
+        tracks: Vec<Track>,
+        report: UndoReport,
+    ) -> UndoReport {
+        match remaining {
+            None => {
+                if let Some(mut entry) = self.redo.pop() {
+                    entry.detail = None;
+                    self.history.push(entry);
+                    if self.history.len() > self.history_limit {
+                        self.history.remove(0);
+                    }
+                }
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
+            Some(action) => {
+                if let Some(entry) = self.redo.last_mut() {
+                    entry.action = action;
+                    entry.label = history_label(&entry.action);
+                    entry.detail = None;
+                }
+                self.history_revision = self.history_revision.wrapping_add(1);
+            }
+        }
+        for track in tracks {
+            self.replace_track(track);
+        }
+        self.writing = false;
+        self.write_status = Some(report.summary());
+        report
+    }
+
+    /// Стек повтора, ближайшее к повтору действие — последним.
+    pub fn redo(&self) -> &[HistoryEntry] {
+        &self.redo
+    }
+
+    /// Новый лимит истории: лишнее отрезаем сразу, с обоих концов.
+    pub fn set_history_limit(&mut self, limit: usize) {
+        self.history_limit = limit.max(1);
+        while self.history.len() > self.history_limit {
+            self.history.remove(0);
+        }
+        while self.redo.len() > self.history_limit {
+            self.redo.remove(0);
+        }
     }
 
     /// Вся история действий, старые записи первыми.
@@ -377,9 +656,16 @@ impl Library {
         self.history_revision
     }
 
-    fn push_history_entry(&mut self, action: HistoryAction, label: String, detail: Option<String>) {
+    fn push_history_entry(
+        &mut self,
+        action: HistoryAction,
+        label: HistoryLabel,
+        detail: Option<Message>,
+    ) {
+        // Новое действие делает будущее перевёрнутого прошлого неактуальным.
+        self.redo.clear();
         self.history.push(HistoryEntry::new(action, label, detail));
-        if self.history.len() > HISTORY_LIMIT {
+        if self.history.len() > self.history_limit {
             self.history.remove(0);
         }
         self.history_revision = self.history_revision.wrapping_add(1);
@@ -400,7 +686,7 @@ impl Library {
     }
 
     /// Записать пачку и сохранить итог (сколько записано/не удалось) в истории.
-    pub fn record_write_with_detail(&mut self, undo: WriteUndo, detail: Option<String>) {
+    pub fn record_write_with_detail(&mut self, undo: WriteUndo, detail: Option<Message>) {
         let label = write_label(&undo.items);
         self.push_history_entry(HistoryAction::Write(undo), label, detail);
     }
@@ -432,8 +718,10 @@ impl Library {
     }
 
     /// Записать обложки и сохранить итог пачки в истории.
-    pub fn record_cover_write_with_detail(&mut self, undo: CoverUndo, detail: Option<String>) {
-        let label = metamus_i18n::fill(t("ui.model.cover"), &[("0", &(undo.items.len()))]);
+    pub fn record_cover_write_with_detail(&mut self, undo: CoverUndo, detail: Option<Message>) {
+        let label = HistoryLabel::Cover {
+            count: undo.items.len(),
+        };
         self.push_history_entry(HistoryAction::Cover(undo), label, detail);
     }
 
@@ -443,7 +731,7 @@ impl Library {
         if items.is_empty() {
             return;
         }
-        let label = metamus_i18n::fill(t("ui.model.rename"), &[("0", &(items.len()))]);
+        let label = HistoryLabel::Rename { count: items.len() };
         self.push_history_entry(HistoryAction::Rename(items), label, None);
     }
 
@@ -579,12 +867,57 @@ impl Library {
         self.loading = loading;
     }
 
+    /// Начать скан: номер для порядка применения и счётчик активных.
+    fn begin_scan(&mut self) -> u64 {
+        let id = self.next_scan;
+        self.next_scan += 1;
+        self.active_scans += 1;
+        self.set_loading(true);
+        id
+    }
+
+    /// Принять результат скана. Применяем строго в порядке запуска:
+    /// завершившийся позже старый скан не затрёт более новый результат.
+    fn finish_scan(&mut self, id: u64, mode: ScanMode, result: ScanResult) {
+        self.pending_scans.insert(id, (mode, result));
+        while let Some((mode, result)) = self.pending_scans.remove(&self.next_scan_to_apply) {
+            match mode {
+                ScanMode::Replace => self.apply_scan(result),
+                ScanMode::Append => self.append_scan(result),
+            }
+            self.next_scan_to_apply += 1;
+        }
+        self.active_scans = self.active_scans.saturating_sub(1);
+        self.loading = self.active_scans > 0;
+        if self.active_scans == 0 {
+            self.scan_progress.done.store(0, Ordering::Relaxed);
+            self.scan_progress.total.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Сколько файлов прочитано и сколько всего в идущих сканах.
+    pub fn scan_progress(&self) -> (usize, usize) {
+        (
+            self.scan_progress.done.load(Ordering::Relaxed),
+            self.scan_progress.total.load(Ordering::Relaxed),
+        )
+    }
+
     /// Добавить прочитанные файлы к текущему списку.
     ///
     /// Дубликаты (тот же путь) игнорируются, выделение сохраняется.
     pub fn append_scan(&mut self, result: ScanResult) {
-        self.loading = false;
-        self.errors = result.errors;
+        // Ошибки добавленной пачки не должны стереть ошибки уже открытых:
+        // один и тот же файл дважды не показываем.
+        for error in result.errors {
+            let duplicate = self
+                .errors
+                .iter()
+                .any(|existing| existing.path == error.path && existing.message == error.message);
+            if !duplicate {
+                self.errors.push(error);
+            }
+        }
         let mut next_id = self
             .tracks
             .iter()
@@ -624,7 +957,6 @@ impl Library {
     /// Если ничего не нашлось (например, перетащили картинку), список не
     /// обнуляем: лучше оставить то, что уже открыто, и сказать об ошибке.
     pub fn apply_scan(&mut self, result: ScanResult) {
-        self.loading = false;
         if result.tracks.is_empty() {
             self.errors = result.errors;
             return;
@@ -697,29 +1029,25 @@ impl Library {
 }
 
 /// Подпись записи: сколько файлов и какие поля затронуты.
-fn write_label(items: &[UndoItem]) -> String {
-    if items.is_empty() {
-        return t("ui.model.tags-0").to_string();
+/// Подпись для действия: та же, что при первой записи в историю.
+fn history_label(action: &HistoryAction) -> HistoryLabel {
+    match action {
+        HistoryAction::Write(undo) => write_label(&undo.items),
+        HistoryAction::Cover(undo) => HistoryLabel::Cover {
+            count: undo.items.len(),
+        },
+        HistoryAction::Rename(items) => HistoryLabel::Rename { count: items.len() },
     }
-    let mut fields: Vec<&str> = items.iter().map(|item| item.field.label()).collect();
-    fields.sort_unstable();
+}
+
+fn write_label(items: &[UndoItem]) -> HistoryLabel {
+    let mut fields: Vec<TagField> = items.iter().map(|item| item.field).collect();
+    fields.sort_by_key(|field| field.label());
     fields.dedup();
-    let shown = fields
-        .iter()
-        .take(3)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if fields.len() > 3 {
-        metamus_i18n::fill(
-            t("ui.model.tags-shown"),
-            &[("0", &(items.len())), ("shown", &(shown))],
-        )
-    } else {
-        metamus_i18n::fill(
-            t("ui.model.tags-shown-2"),
-            &[("0", &(items.len())), ("shown", &(shown))],
-        )
+    HistoryLabel::Tags {
+        count: items.len(),
+        more: fields.len() > 3,
+        fields,
     }
 }
 
@@ -769,6 +1097,86 @@ mod tests {
         CoverUndo { items: Vec::new() }
     }
 
+    fn scan_error(message: &str) -> ScanError {
+        ScanError {
+            path: PathBuf::from("/tmp/a.flac"),
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    fn replace_scan_resets_errors_and_append_keeps_them() {
+        let mut library = Library::new();
+        let id = library.begin_scan();
+        library.finish_scan(
+            id,
+            ScanMode::Replace,
+            ScanResult {
+                errors: vec![scan_error("a")],
+                ..ScanResult::default()
+            },
+        );
+        assert_eq!(library.errors().len(), 1);
+
+        let id = library.begin_scan();
+        library.finish_scan(
+            id,
+            ScanMode::Append,
+            ScanResult {
+                errors: vec![scan_error("b")],
+                ..ScanResult::default()
+            },
+        );
+        assert_eq!(library.errors().len(), 2);
+
+        let id = library.begin_scan();
+        library.finish_scan(
+            id,
+            ScanMode::Replace,
+            ScanResult {
+                errors: vec![scan_error("c")],
+                ..ScanResult::default()
+            },
+        );
+        assert_eq!(library.errors().len(), 1);
+        assert_eq!(library.errors()[0].message, "c");
+    }
+
+    #[test]
+    fn scans_finish_in_start_order_and_loading_waits_for_all() {
+        let mut library = Library::new();
+        let first = library.begin_scan();
+        let second = library.begin_scan();
+        assert!(library.is_loading());
+
+        library.finish_scan(
+            second,
+            ScanMode::Append,
+            ScanResult {
+                tracks: Vec::new(),
+                errors: vec![scan_error("новый")],
+            },
+        );
+        // Второй скан завершился, первый ещё идёт: индикатор не гаснет,
+        // а готовый результат ждёт порядка запуска.
+        assert!(library.is_loading());
+        assert!(library.errors().is_empty());
+
+        library.finish_scan(
+            first,
+            ScanMode::Replace,
+            ScanResult {
+                tracks: Vec::new(),
+                errors: vec![scan_error("старый")],
+            },
+        );
+        assert!(!library.is_loading());
+        // Старый скан применился первым: его ошибка идёт до ошибки нового.
+        assert_eq!(library.errors().len(), 2);
+        assert_eq!(library.errors()[0].message, "старый");
+        assert_eq!(library.errors()[1].message, "новый");
+    }
+
     #[test]
     fn next_tag_write_forgets_rename_undo() {
         let mut library = Library::new();
@@ -813,16 +1221,35 @@ mod tests {
                 path: PathBuf::from(format!("/tmp/metamus-history-{index}.flac")),
                 field: fields[index as usize % fields.len()],
                 previous: None,
+                next: None,
             }));
         }
 
-        assert_eq!(library.history_len(), HISTORY_LIMIT);
+        let limit = crate::settings::DEFAULT_HISTORY_LIMIT;
+        assert_eq!(library.history_len(), limit);
         // Первые пять записей вытеснены, порядок оставшихся сохранён.
         assert_eq!(library.history()[0].label(), "Tags · 1 · Artist");
-        assert_eq!(
-            library.history()[HISTORY_LIMIT - 1].label(),
-            "Tags · 1 · Title"
-        );
+        assert_eq!(library.history()[limit - 1].label(), "Tags · 1 · Title");
+    }
+
+    #[test]
+    fn undo_moves_the_entry_to_redo_and_redo_returns_it() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        let plan = library.prepare_undo(0, true).unwrap();
+        library.finish_undo(plan.index, Vec::new(), UndoReport::default(), None);
+        assert_eq!(library.history_len(), 0);
+        assert_eq!(library.redo().len(), 1);
+
+        let (_, action) = library.prepare_redo().unwrap();
+        let report = UndoReport {
+            actions: vec!["Tags · 0".to_string()],
+            ..UndoReport::default()
+        };
+        library.finish_redo(None, Vec::new(), report);
+        assert_eq!(library.history_len(), 1);
+        assert_eq!(library.redo().len(), 0);
+        assert!(matches!(action, HistoryAction::Write(_)));
     }
 
     #[test]
@@ -832,9 +1259,58 @@ mod tests {
         library.record_write(empty_write());
         assert_eq!(library.history_revision(), 1);
         let plan = library.prepare_undo(0, true).unwrap();
-        library.finish_undo(0, Vec::new(), UndoReport::default());
+        library.finish_undo(0, Vec::new(), UndoReport::default(), None);
         assert_eq!(library.history_revision(), 2);
         assert_eq!(plan.entries.len(), 1);
+    }
+
+    #[test]
+    fn failed_undo_keeps_the_history_entry() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        let plan = library.prepare_undo(0, true).unwrap();
+        let report = UndoReport {
+            errors: vec!["a.flac: не перечитан".to_string()],
+            ..UndoReport::default()
+        };
+        let remaining = Some((0, HistoryAction::Write(empty_write())));
+        library.finish_undo(plan.index, Vec::new(), report, remaining);
+        // Ошибка отката не должна молча выкидывать запись из истории.
+        assert_eq!(library.history_len(), 1);
+        assert_eq!(library.history_revision(), 2);
+        assert!(!library.is_writing());
+    }
+
+    #[test]
+    fn partial_undo_keeps_only_the_unfinished_action() {
+        let mut library = Library::new();
+        library.record_write(empty_write());
+        library.record_write(WriteUndo {
+            items: vec![UndoItem {
+                track: TrackId::new(1),
+                path: PathBuf::from("/tmp/a.flac"),
+                field: TagField::Title,
+                previous: None,
+                next: None,
+            }],
+        });
+        let plan = library.prepare_undo(0, false).unwrap();
+        let report = UndoReport {
+            errors: vec!["b.flac: занято".to_string()],
+            ..UndoReport::default()
+        };
+        // Верхнее действие откатилось, нижнее осталось с одним элементом.
+        let remaining = Some((1, HistoryAction::Cover(empty_cover())));
+        library.finish_undo(plan.index, Vec::new(), report, remaining);
+        assert_eq!(library.history_len(), 1);
+        assert!(matches!(
+            &library.history()[0].action,
+            HistoryAction::Cover(_)
+        ));
+        // Подпись соответствует остатку, а не всей прежней операции.
+        assert_eq!(library.history()[0].label(), "Cover · 0");
+        // Недоделанное действие снова последнее: его можно повторить.
+        assert!(library.prepare_undo(0, true).is_ok());
     }
 
     #[test]
@@ -855,10 +1331,12 @@ mod tests {
         let mut library = Library::new();
         library.record_write_with_detail(
             empty_write(),
-            Some("записано 2, пропущено 1, не удалось 1: bad.flac".to_string()),
+            Some(Message::raw(
+                "записано 2, пропущено 1, не удалось 1: bad.flac",
+            )),
         );
         assert_eq!(
-            library.history()[0].detail(),
+            library.history()[0].detail().as_deref(),
             Some("записано 2, пропущено 1, не удалось 1: bad.flac")
         );
     }
@@ -890,7 +1368,7 @@ mod tests {
                 .collect(),
             ..UndoReport::default()
         };
-        library.finish_undo(1, Vec::new(), report);
+        library.finish_undo(1, Vec::new(), report, None);
         assert_eq!(library.history_len(), 1);
         assert!(matches!(
             &library.history()[0].action,
@@ -916,7 +1394,7 @@ mod tests {
     fn clear_process_only_removes_matching_label() {
         let mut library = Library::new();
         library.set_process(Some(ProcessStatus {
-            label: "Конвертирую".to_string(),
+            label: Message::raw("Конвертирую"),
             current: 1,
             total: 2,
         }));
@@ -924,7 +1402,7 @@ mod tests {
         assert!(library.process().is_some());
 
         library.set_process(Some(ProcessStatus {
-            label: "Ищу текст".to_string(),
+            label: Message::raw("Ищу текст"),
             current: 1,
             total: 2,
         }));

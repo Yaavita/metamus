@@ -17,12 +17,13 @@ mod theme;
 
 use gpui::prelude::*;
 use gpui::{px, size, App, Application, Bounds, WeakEntity, WindowBounds, WindowOptions};
-use gpui_component::{Root, Theme, ThemeMode, TitleBar};
+use gpui_component::{v_flex, Root, Theme, ThemeMode, TitleBar, WindowExt};
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use metamus_core::Module;
+use metamus_i18n::t;
 
 use shell::Shell;
 use theme::{MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH};
@@ -51,6 +52,13 @@ fn with_window(cx: &mut App, f: impl FnOnce(&mut gpui::Window, &mut App) + 'stat
         });
     }
 }
+/// Применить лимит истории к уже открытому списку.
+pub fn apply_history_limit(cx: &mut App, limit: usize) {
+    if let Some(shell) = shell_entity(cx) {
+        shell.update(cx, |shell, cx| shell.set_history_limit(limit, cx));
+    }
+}
+
 /// Применить язык на месте: пересобрать меню, обновить заголовки и
 /// перерисовать окна. Сохранение настройки делает вызывающий.
 pub fn apply_language(cx: &mut App, lang: metamus_i18n::Lang) {
@@ -58,9 +66,12 @@ pub fn apply_language(cx: &mut App, lang: metamus_i18n::Lang) {
     // Меню может быть занято обработкой события: меняем его и окна после.
     cx.defer(move |cx| {
         if let Some(shell) = shell_entity(cx) {
-            shell.update(cx, |shell, cx| shell.rebuild_menus(cx));
+            shell.update(cx, |shell, cx| {
+                shell.rebuild_menus(cx);
+                shell.clear_status(cx);
+            });
         } else {
-            cx.set_menus(menus::build(&[]));
+            cx.set_menus(menus::build(&[], &[]));
         }
         crate::settings::refresh_window_title(cx);
         cx.refresh_windows();
@@ -95,6 +106,42 @@ fn register_menu_actions(cx: &mut App) {
                 shell.update(cx, |shell, cx| shell.undo_last(window, cx));
             }
         });
+    });
+    cx.on_action(|_: &RedoLast, cx| {
+        with_window(cx, |window, cx| {
+            if let Some(shell) = shell_entity(cx) {
+                shell.update(cx, |shell, cx| shell.redo_last(window, cx));
+            }
+        });
+    });
+    cx.on_action(|_: &AboutMetamus, cx| {
+        with_window(cx, |window, cx| {
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog.title("Metamus").child(
+                    v_flex()
+                        .gap_1()
+                        .text_size(px(12.))
+                        .child(format!("Metamus {}", env!("CARGO_PKG_VERSION")))
+                        .child(t("ui.app.about-description")),
+                )
+            });
+        });
+    });
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ToggleFullscreen, cx| {
+        with_window(cx, |window, _| window.toggle_fullscreen());
+    });
+    cx.on_action(|_: &MinimizeWindow, cx| {
+        with_window(cx, |window, _| window.minimize_window());
+    });
+    cx.on_action(|_: &ZoomWindow, cx| {
+        with_window(cx, |window, _| window.zoom_window());
+    });
+    cx.on_action(|_: &OpenHelp, _| {
+        let _ = std::process::Command::new("open")
+            .arg("https://github.com/Yaavita/metamus#readme")
+            .spawn();
     });
     cx.on_action(|action: &UndoHistoryAt, cx| {
         let index = action.index;
@@ -197,6 +244,8 @@ fn register_menu_actions(cx: &mut App) {
         gpui::KeyBinding::new("cmd-o", OpenFolder, None),
         gpui::KeyBinding::new("cmd-w", CloseWindow, None),
         gpui::KeyBinding::new("cmd-q", Quit, None),
+        gpui::KeyBinding::new("cmd-z", UndoLast, None),
+        gpui::KeyBinding::new("cmd-shift-z", RedoLast, None),
         // История живёт в нативном меню «История действий»: macOS не умеет назначать
         // клавишу подменю, поэтому отдельного ⌘Y больше нет.
         gpui::KeyBinding::new("cmd-1", ShowMeta, None),
@@ -263,7 +312,7 @@ fn main() {
                         let shell = cx.new(Shell::new);
                         let _ = SHELL.set(shell.downgrade());
                         register_menu_actions(cx);
-                        let menus = menus::build(&[]);
+                        let menus = menus::build(&[], &[]);
 
                         // Пути из командной строки: `metamus-app ~/Music/альбом`.
                         let paths: Vec<PathBuf> =
