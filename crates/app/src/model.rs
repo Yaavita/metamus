@@ -203,6 +203,14 @@ pub struct Library {
     sort_key: SortKey,
     ascending: bool,
     loading: bool,
+    /// Сколько сканов идёт сейчас: загрузка держится, пока счётчик больше нуля.
+    active_scans: usize,
+    /// Номера сканов: следующий запуск и следующий к применению.
+    next_scan: u64,
+    next_scan_to_apply: u64,
+    /// Готовые результаты, ждущие своей очереди: применяем в порядке запуска,
+    /// а не завершения, иначе поздний старый скан затрёт новый.
+    pending_scans: std::collections::BTreeMap<u64, ScanResult>,
     errors: Vec<ScanError>,
     process: Option<ProcessStatus>,
     /// Идёт фоновая запись тегов/обложек или откат: остальные изменения ждут.
@@ -226,6 +234,10 @@ impl Default for Library {
             sort_key: SortKey::File,
             ascending: true,
             loading: false,
+            active_scans: 0,
+            next_scan: 0,
+            next_scan_to_apply: 0,
+            pending_scans: std::collections::BTreeMap::new(),
             errors: Vec::new(),
             process: None,
             writing: false,
@@ -247,7 +259,7 @@ impl Library {
         if paths.is_empty() {
             return;
         }
-        self.set_loading(true);
+        let scan_id = self.begin_scan();
         cx.notify();
 
         let first_path = paths.first().cloned().unwrap_or_default();
@@ -263,11 +275,7 @@ impl Library {
                 });
             }
             this.update(cx, |model, cx| {
-                if model.tracks.is_empty() {
-                    model.apply_scan(result);
-                } else {
-                    model.append_scan(result);
-                }
+                model.finish_scan(scan_id, result);
                 cx.notify();
             })
             .ok();
@@ -582,12 +590,46 @@ impl Library {
         self.loading = loading;
     }
 
+    /// Начать скан: номер для порядка применения и счётчик активных.
+    fn begin_scan(&mut self) -> u64 {
+        let id = self.next_scan;
+        self.next_scan += 1;
+        self.active_scans += 1;
+        self.set_loading(true);
+        id
+    }
+
+    /// Принять результат скана. Применяем строго в порядке запуска:
+    /// завершившийся позже старый скан не затрёт более новый результат.
+    fn finish_scan(&mut self, id: u64, result: ScanResult) {
+        self.pending_scans.insert(id, result);
+        while let Some(result) = self.pending_scans.remove(&self.next_scan_to_apply) {
+            if self.tracks.is_empty() {
+                self.apply_scan(result);
+            } else {
+                self.append_scan(result);
+            }
+            self.next_scan_to_apply += 1;
+        }
+        self.active_scans = self.active_scans.saturating_sub(1);
+        self.loading = self.active_scans > 0;
+    }
+
     /// Добавить прочитанные файлы к текущему списку.
     ///
     /// Дубликаты (тот же путь) игнорируются, выделение сохраняется.
     pub fn append_scan(&mut self, result: ScanResult) {
-        self.loading = false;
-        self.errors = result.errors;
+        // Ошибки добавленной пачки не должны стереть ошибки уже открытых:
+        // один и тот же файл дважды не показываем.
+        for error in result.errors {
+            let duplicate = self
+                .errors
+                .iter()
+                .any(|existing| existing.path == error.path && existing.message == error.message);
+            if !duplicate {
+                self.errors.push(error);
+            }
+        }
         let mut next_id = self
             .tracks
             .iter()
@@ -627,7 +669,6 @@ impl Library {
     /// Если ничего не нашлось (например, перетащили картинку), список не
     /// обнуляем: лучше оставить то, что уже открыто, и сказать об ошибке.
     pub fn apply_scan(&mut self, result: ScanResult) {
-        self.loading = false;
         if result.tracks.is_empty() {
             self.errors = result.errors;
             return;
@@ -770,6 +811,45 @@ mod tests {
 
     fn empty_cover() -> CoverUndo {
         CoverUndo { items: Vec::new() }
+    }
+
+    fn scan_error(message: &str) -> ScanError {
+        ScanError {
+            path: PathBuf::from("/tmp/a.flac"),
+            message: message.to_string(),
+        }
+    }
+
+    #[test]
+    fn scans_finish_in_start_order_and_loading_waits_for_all() {
+        let mut library = Library::new();
+        let first = library.begin_scan();
+        let second = library.begin_scan();
+        assert!(library.is_loading());
+
+        library.finish_scan(
+            second,
+            ScanResult {
+                tracks: Vec::new(),
+                errors: vec![scan_error("новый")],
+            },
+        );
+        // Второй скан завершился, первый ещё идёт: индикатор не гаснет,
+        // а готовый результат ждёт порядка запуска.
+        assert!(library.is_loading());
+        assert!(library.errors().is_empty());
+
+        library.finish_scan(
+            first,
+            ScanResult {
+                tracks: Vec::new(),
+                errors: vec![scan_error("старый")],
+            },
+        );
+        assert!(!library.is_loading());
+        // Старый скан применился первым, поэтому видна ошибка нового.
+        assert_eq!(library.errors().len(), 1);
+        assert_eq!(library.errors()[0].message, "новый");
     }
 
     #[test]
