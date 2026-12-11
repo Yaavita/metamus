@@ -435,9 +435,9 @@ impl FilesPanel {
             let result = cx
                 .background_executor()
                 .spawn(async {
-                    crate::panels::ripping::choose_folder_with_prompt(
+                    crate::panels::ripping::choose_folder_with_prompt(t(
                         "ui.files.choose-a-music-folder",
-                    )
+                    ))
                 })
                 .await;
             this.update_in(cx, |this, window, cx| {

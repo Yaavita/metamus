@@ -1809,13 +1809,22 @@ fn resolved_destination(config: &RippingConfig) -> Destination {
 
 /// Системный диалог выбора папки через `osascript`.
 fn choose_folder() -> Result<Option<PathBuf>, String> {
-    choose_folder_with_prompt("ui.ripping.choose-a-folder-for-conversion")
+    choose_folder_with_prompt(t("ui.ripping.choose-a-folder-for-conversion"))
+}
+
+/// Строка для AppleScript: обратный слэш и кавычки экранируются, иначе
+/// перевод с `"` ломает скрипт.
+fn applescript_string(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// Системный выбор папки с произвольной подсказкой: тем же диалогом
 /// пользуется «Открыть папку…» из таблицы.
 pub(crate) fn choose_folder_with_prompt(prompt: &str) -> Result<Option<PathBuf>, String> {
-    let script = format!("POSIX path of (choose folder with prompt \"{prompt}\")");
+    let script = format!(
+        "POSIX path of (choose folder with prompt \"{}\")",
+        applescript_string(prompt)
+    );
     let output = Command::new("osascript")
         .arg("-e")
         .arg(script)
@@ -2642,6 +2651,13 @@ mod tests {
             run_summary(false, 2, 1, 1, false),
             "done: 2, skipped: 1, errors: 1"
         );
+    }
+
+    #[test]
+    fn applescript_prompt_escapes_quotes_and_backslashes() {
+        assert_eq!(applescript_string("Папка"), "Папка");
+        assert_eq!(applescript_string("a\"b"), "a\\\"b");
+        assert_eq!(applescript_string("a\\b"), "a\\\\b");
     }
 
     #[test]
