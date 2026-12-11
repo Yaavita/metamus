@@ -716,7 +716,6 @@ impl ToolsPanel {
         }
 
         v_flex()
-            .h_full()
             .gap(theme::SECTION_GAP)
             .child(note(
                 metamus_i18n::fill(
@@ -739,8 +738,8 @@ impl ToolsPanel {
             )
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_h_0()
+                    .min_h(px(80.))
+                    .max_h(px(240.))
                     .gap_2()
                     .p_3()
                     .rounded(px(8.))
@@ -1179,7 +1178,7 @@ impl Render for ToolsPanel {
                 v_flex()
                     .w_full()
                     .max_w(px(720.))
-                    .h(px(height))
+                    .max_h(px(height))
                     .min_h_0()
                     .bg(theme.popover)
                     .text_color(theme.foreground)
