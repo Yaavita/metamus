@@ -131,6 +131,12 @@ impl Shell {
             .update(cx, |model, cx| model.open_paths(paths, cx));
     }
 
+    /// Перетащенные пути добавляются к открытому списку.
+    pub fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.model
+            .update(cx, |model, cx| model.add_paths(paths, cx));
+    }
+
     /// Отменить шаг истории. Сам откат пишет файлы в фоне, история обрезается
     /// только после его окончания — панель не подвисает на большом списке.
     pub fn undo_history(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -585,7 +591,7 @@ impl Render for Shell {
                 this.child(div().absolute().inset_0().child(layer))
             })
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
-                this.open_paths(paths.paths().to_vec(), cx);
+                this.add_paths(paths.paths().to_vec(), cx);
             }))
     }
 }

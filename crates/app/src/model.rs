@@ -303,6 +303,14 @@ impl ProcessStatus {
     }
 }
 
+/// Что делать с результатом скана: «Открыть папку» заменяет список,
+/// перетаскивание и добавление путей — дополняют.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanMode {
+    Replace,
+    Append,
+}
+
 /// Общий счётчик чтения файлов: фоновые сканы пишут, статус-бар читает.
 #[derive(Default)]
 struct ScanProgress {
@@ -323,8 +331,9 @@ pub struct Library {
     next_scan: u64,
     next_scan_to_apply: u64,
     /// Готовые результаты, ждущие своей очереди: применяем в порядке запуска,
-    /// а не завершения, иначе поздний старый скан затрёт новый.
-    pending_scans: std::collections::BTreeMap<u64, ScanResult>,
+    /// а не завершения, иначе поздний старый скан затрёт новый. Режим решает,
+    /// заменить список или добавить к нему.
+    pending_scans: std::collections::BTreeMap<u64, (ScanMode, ScanResult)>,
     /// Прогресс всех идущих сканов: сколько файлов прочитано из скольких.
     scan_progress: Arc<ScanProgress>,
     errors: Vec<ScanError>,
@@ -373,6 +382,15 @@ impl Library {
     /// Прочитать пути в фоне и добавить/заменить список. Используется и
     /// перетаскиванием в окно, и кнопкой «Открыть папку…».
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.start_scan(paths, ScanMode::Replace, cx);
+    }
+
+    /// Добавить пути к текущему списку (drag&drop).
+    pub fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.start_scan(paths, ScanMode::Append, cx);
+    }
+
+    fn start_scan(&mut self, paths: Vec<PathBuf>, mode: ScanMode, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
@@ -419,7 +437,7 @@ impl Library {
                 });
             }
             this.update(cx, |model, cx| {
-                model.finish_scan(scan_id, result);
+                model.finish_scan(scan_id, mode, result);
                 cx.notify();
             })
             .ok();
@@ -774,13 +792,12 @@ impl Library {
 
     /// Принять результат скана. Применяем строго в порядке запуска:
     /// завершившийся позже старый скан не затрёт более новый результат.
-    fn finish_scan(&mut self, id: u64, result: ScanResult) {
-        self.pending_scans.insert(id, result);
-        while let Some(result) = self.pending_scans.remove(&self.next_scan_to_apply) {
-            if self.tracks.is_empty() {
-                self.apply_scan(result);
-            } else {
-                self.append_scan(result);
+    fn finish_scan(&mut self, id: u64, mode: ScanMode, result: ScanResult) {
+        self.pending_scans.insert(id, (mode, result));
+        while let Some((mode, result)) = self.pending_scans.remove(&self.next_scan_to_apply) {
+            match mode {
+                ScanMode::Replace => self.apply_scan(result),
+                ScanMode::Append => self.append_scan(result),
             }
             self.next_scan_to_apply += 1;
         }
@@ -991,6 +1008,44 @@ mod tests {
     }
 
     #[test]
+    fn replace_scan_resets_errors_and_append_keeps_them() {
+        let mut library = Library::new();
+        let id = library.begin_scan();
+        library.finish_scan(
+            id,
+            ScanMode::Replace,
+            ScanResult {
+                errors: vec![scan_error("a")],
+                ..ScanResult::default()
+            },
+        );
+        assert_eq!(library.errors().len(), 1);
+
+        let id = library.begin_scan();
+        library.finish_scan(
+            id,
+            ScanMode::Append,
+            ScanResult {
+                errors: vec![scan_error("b")],
+                ..ScanResult::default()
+            },
+        );
+        assert_eq!(library.errors().len(), 2);
+
+        let id = library.begin_scan();
+        library.finish_scan(
+            id,
+            ScanMode::Replace,
+            ScanResult {
+                errors: vec![scan_error("c")],
+                ..ScanResult::default()
+            },
+        );
+        assert_eq!(library.errors().len(), 1);
+        assert_eq!(library.errors()[0].message, "c");
+    }
+
+    #[test]
     fn scans_finish_in_start_order_and_loading_waits_for_all() {
         let mut library = Library::new();
         let first = library.begin_scan();
@@ -999,6 +1054,7 @@ mod tests {
 
         library.finish_scan(
             second,
+            ScanMode::Append,
             ScanResult {
                 tracks: Vec::new(),
                 errors: vec![scan_error("новый")],
@@ -1011,15 +1067,17 @@ mod tests {
 
         library.finish_scan(
             first,
+            ScanMode::Replace,
             ScanResult {
                 tracks: Vec::new(),
                 errors: vec![scan_error("старый")],
             },
         );
         assert!(!library.is_loading());
-        // Старый скан применился первым, поэтому видна ошибка нового.
-        assert_eq!(library.errors().len(), 1);
-        assert_eq!(library.errors()[0].message, "новый");
+        // Старый скан применился первым: его ошибка идёт до ошибки нового.
+        assert_eq!(library.errors().len(), 2);
+        assert_eq!(library.errors()[0].message, "старый");
+        assert_eq!(library.errors()[1].message, "новый");
     }
 
     #[test]
